@@ -200,16 +200,28 @@ namespace PADPlus {
 
             var topPanel = new Panel {
                 Dock = DockStyle.Top,
-                Height = 32,
+                Height = 34,
                 BackColor = Color.Transparent
             };
+
+            var topTable = new TableLayoutPanel {
+                Dock = DockStyle.Fill,
+                RowCount = 1,
+                ColumnCount = 2,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            topTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58F));
+            topTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            topTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             var lblSel = new Label {
                 Text = "Mando:",
                 ForeColor = Color.FromArgb(210, 220, 235),
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(2, 7)
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = Padding.Empty
             };
 
             cboController = new ComboBox {
@@ -217,38 +229,55 @@ namespace PADPlus {
                 BackColor = Color.FromArgb(30, 32, 38),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(56, 4),
-                Width = 240,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 3, 2, 3)
             };
             cboController.SelectedIndexChanged += (_, _) => LoadSelectedDeadzones();
 
-            topPanel.Controls.Add(lblSel);
-            topPanel.Controls.Add(cboController);
+            topTable.Controls.Add(lblSel, 0, 0);
+            topTable.Controls.Add(cboController, 1, 0);
+            topPanel.Controls.Add(topTable);
 
             var bottomPanel = new GroupBox {
                 Text = "Calibrador de Drift (Zona Muerta en Vivo)",
                 Dock = DockStyle.Bottom,
-                Height = 122,
+                Height = 138,
                 ForeColor = Color.FromArgb(220, 228, 240),
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
                 BackColor = Color.FromArgb(26, 27, 32)
             };
 
+            var bottomTable = new TableLayoutPanel {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(6, 2, 6, 4),
+                Margin = Padding.Empty,
+                ColumnCount = 3,
+                RowCount = 4
+            };
+            bottomTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56F));
+            bottomTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            bottomTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82F));
+            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
+            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+
             var lblLegend = new Label {
                 Text = "● Naranja: lectura cruda (drift)   ● Cian: salida XInput   ◌ Amarillo: zona muerta",
                 ForeColor = Color.FromArgb(165, 178, 196),
                 Font = new Font("Segoe UI", 7.2F, FontStyle.Regular),
-                Location = new Point(8, 18),
-                AutoSize = true
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = Padding.Empty
             };
 
             var lblDz1 = new Label {
                 Text = "Stick L:",
                 ForeColor = Color.FromArgb(210, 220, 235),
                 Font = new Font("Segoe UI", 8F, FontStyle.Regular),
-                Location = new Point(8, 42),
-                AutoSize = true
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = Padding.Empty
             };
             trkDz1 = new TrackBar {
                 Minimum = 0,
@@ -257,25 +286,29 @@ namespace PADPlus {
                 SmallChange = 10,
                 LargeChange = 50,
                 Value = 200,
-                Location = new Point(58, 36),
-                Size = new Size(190, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                AutoSize = false,
+                TickStyle = TickStyle.None,
+                Height = 24,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(2, 2, 4, 2),
+                BackColor = Color.FromArgb(26, 27, 32)
             };
             lblDz1Val = new Label {
                 Text = "200 (10%)",
                 ForeColor = Color.FromArgb(255, 202, 40),
                 Font = new Font("Segoe UI", 7.8F, FontStyle.Bold),
-                Location = new Point(256, 42),
-                Size = new Size(76, 18),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleRight,
+                Margin = Padding.Empty
             };
 
             var lblDz2 = new Label {
                 Text = "Stick R:",
                 ForeColor = Color.FromArgb(210, 220, 235),
                 Font = new Font("Segoe UI", 8F, FontStyle.Regular),
-                Location = new Point(8, 68),
-                AutoSize = true
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = Padding.Empty
             };
             trkDz2 = new TrackBar {
                 Minimum = 0,
@@ -284,23 +317,34 @@ namespace PADPlus {
                 SmallChange = 10,
                 LargeChange = 50,
                 Value = 200,
-                Location = new Point(58, 62),
-                Size = new Size(190, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                AutoSize = false,
+                TickStyle = TickStyle.None,
+                Height = 24,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(2, 2, 4, 2),
+                BackColor = Color.FromArgb(26, 27, 32)
             };
             lblDz2Val = new Label {
                 Text = "200 (10%)",
                 ForeColor = Color.FromArgb(255, 202, 40),
                 Font = new Font("Segoe UI", 7.8F, FontStyle.Bold),
-                Location = new Point(256, 68),
-                Size = new Size(76, 18),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleRight,
+                Margin = Padding.Empty
+            };
+
+            var btnRow = new FlowLayoutPanel {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
             };
 
             btnSaveDz = new Button {
                 Text = "💾 Guardar en Perfil",
-                Size = new Size(140, 24),
-                Location = new Point(10, 92),
+                Size = new Size(146, 26),
+                Margin = new Padding(0, 3, 8, 0),
                 BackColor = Color.FromArgb(40, 120, 220),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -311,8 +355,8 @@ namespace PADPlus {
 
             btnResetDz = new Button {
                 Text = "Restablecer Fábrica",
-                Size = new Size(135, 24),
-                Location = new Point(158, 92),
+                Size = new Size(140, 26),
+                Margin = new Padding(0, 3, 0, 0),
                 BackColor = Color.FromArgb(55, 60, 72),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
@@ -326,9 +370,21 @@ namespace PADPlus {
             btnSaveDz.Click += (_, _) => OnSliderChanged(save: true);
             btnResetDz.Click += (_, _) => ResetDeadzones();
 
-            bottomPanel.Controls.AddRange(new Control[] {
-                lblLegend, lblDz1, trkDz1, lblDz1Val, lblDz2, trkDz2, lblDz2Val, btnSaveDz, btnResetDz
-            });
+            btnRow.Controls.Add(btnSaveDz);
+            btnRow.Controls.Add(btnResetDz);
+
+            bottomTable.Controls.Add(lblLegend, 0, 0);
+            bottomTable.SetColumnSpan(lblLegend, 3);
+            bottomTable.Controls.Add(lblDz1, 0, 1);
+            bottomTable.Controls.Add(trkDz1, 1, 1);
+            bottomTable.Controls.Add(lblDz1Val, 2, 1);
+            bottomTable.Controls.Add(lblDz2, 0, 2);
+            bottomTable.Controls.Add(trkDz2, 1, 2);
+            bottomTable.Controls.Add(lblDz2Val, 2, 2);
+            bottomTable.Controls.Add(btnRow, 0, 3);
+            bottomTable.SetColumnSpan(btnRow, 3);
+
+            bottomPanel.Controls.Add(bottomTable);
 
             canvas = new TesterCanvas {
                 Dock = DockStyle.Fill

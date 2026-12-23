@@ -166,6 +166,7 @@ namespace PADPlus {
             try {
                 // move all code for initializing devices here and well as the initial code from Start()
                 bool isLeft = false;
+                var connectedBtMacs = BluetoothAutoPairService.GetConnectedBluetoothMacs();
                 IntPtr ptr = HIDapi.hid_enumerate(0x0, 0x0);
                 IntPtr top_ptr = ptr;
                 HashSet<string> enumeratedPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -212,10 +213,15 @@ namespace PADPlus {
                     if (_manuallyDisconnectedPaths.Contains(enumerate.path)) {
                         bool deviceSleeping = false;
                         if (thirdParty == null && serial != "000000000001") {
-                            IntPtr probeHandle = HIDapi.hid_open_path(enumerate.path);
-                            if (probeHandle != IntPtr.Zero) {
-                                deviceSleeping = !ProbeDeviceAwake(probeHandle);
-                                HIDapi.hid_close(probeHandle);
+                            string cleanMac = serial.Replace(":", "").Replace("-", "");
+                            if (connectedBtMacs.Count > 0 && !connectedBtMacs.Contains(cleanMac)) {
+                                deviceSleeping = true;
+                            } else {
+                                IntPtr probeHandle = HIDapi.hid_open_path(enumerate.path);
+                                if (probeHandle != IntPtr.Zero) {
+                                    deviceSleeping = !ProbeDeviceAwake(probeHandle);
+                                    HIDapi.hid_close(probeHandle);
+                                }
                             }
                         }
 
@@ -242,7 +248,9 @@ namespace PADPlus {
                         // third-party USB pads can also have a serial. Do not run the BT wake
                         // probe on explicitly registered third-party devices.
                         bool isBT = thirdParty == null && serial != "000000000001";
-                        if (isBT && !ProbeDeviceAwake(handle)) {
+                        string cleanSerialMac = serial.Replace(":", "").Replace("-", "");
+                        bool btReportedConnected = isBT && connectedBtMacs.Contains(cleanSerialMac);
+                        if (isBT && !btReportedConnected && !ProbeDeviceAwake(handle)) {
                             HIDapi.hid_close(handle);
                             ptr = enumerate.next;
                             continue;
@@ -528,8 +536,7 @@ namespace PADPlus {
         private static WindowsInput.Events.Sources.IMouseEventSource mouse;
 
         public static void Start() {
-            HidHideService.OnLog += msg => form?.console?.AppendText(msg + "\r\n");
-            BluetoothAutoPairService.OnLog += msg => form?.console?.AppendText(msg + "\r\n");
+            HidHideService.OnLog += msg => form?.AppendTextBox(msg + "\r\n");
             HidHideService.Initialize();
 
             if (Boolean.Parse(ConfigurationManager.AppSettings["ShowAsXInput"]) || Boolean.Parse(ConfigurationManager.AppSettings["ShowAsDS4"])) {
@@ -604,9 +611,16 @@ namespace PADPlus {
         }
 
         private static void Keyboard_KeyEvent(object sender, WindowsInput.Events.Sources.EventSourceEventArgs<WindowsInput.Events.Sources.KeyboardEvent> e) {
-            if (e.Data.KeyDown != null && MainForm.TryCaptureMapping("key_" + ((int)e.Data.KeyDown.Key))) {
-                e.Next_Hook_Enabled = false;
-                return;
+            if (e.Data.KeyDown != null && MainForm.IsCapturingMapping) {
+                if (e.Data.KeyDown.Key == WindowsInput.Events.KeyCode.Escape) {
+                    MainForm.CancelMappingCapture();
+                    e.Next_Hook_Enabled = false;
+                    return;
+                }
+                if (MainForm.TryCaptureMapping("key_" + ((int)e.Data.KeyDown.Key))) {
+                    e.Next_Hook_Enabled = false;
+                    return;
+                }
             }
 
             if (e.Data.KeyDown != null) {

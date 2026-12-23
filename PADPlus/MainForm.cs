@@ -19,35 +19,88 @@ using static PADPlus.HIDapi;
 namespace PADPlus {
     public partial class MainForm : Form {
         private static SplitButton ActiveMapButton = null;
+        private static Action<string> ActiveCustomCaptureCallback = null;
+        private static long ArmedAtTick = 0;
+        private static ControllerMappingPanel ActiveMappingPanel = null;
         private static readonly object MappingCaptureLock = new();
         private readonly List<Button> disconnectSlotButtons = new();
         private Button btnTabTester;
         private GamepadTesterPanel panelTesterView;
+        private ControllerMappingPanel panelInteractiveMapping;
 
-        public static void ArmMappingCapture(SplitButton button) {
-            lock (MappingCaptureLock) {
-                ActiveMapButton = button;
+        public static bool IsCapturingMapping {
+            get {
+                lock (MappingCaptureLock) {
+                    return ActiveMapButton != null || ActiveCustomCaptureCallback != null;
+                }
             }
         }
 
-        public static bool TryCaptureMapping(string value) {
-            SplitButton target;
+        public static void ArmMappingCapture(SplitButton button) {
             lock (MappingCaptureLock) {
-                target = ActiveMapButton;
-                if (target == null) return false;
+                ActiveCustomCaptureCallback = null;
+                ActiveMapButton = button;
+                ArmedAtTick = Environment.TickCount64;
+            }
+        }
+
+        public static void ArmCustomMappingCapture(Action<string> callback) {
+            lock (MappingCaptureLock) {
                 ActiveMapButton = null;
+                ActiveCustomCaptureCallback = callback;
+                ArmedAtTick = Environment.TickCount64;
+            }
+        }
+
+        public static void CancelMappingCapture() {
+            lock (MappingCaptureLock) {
+                if (ActiveMapButton == null && ActiveCustomCaptureCallback == null) return;
+                ActiveMapButton = null;
+                ActiveCustomCaptureCallback = null;
+            }
+            ActiveMappingPanel?.OnCaptureCancelled();
+        }
+
+        public static bool TryCaptureMapping(string value) {
+            SplitButton targetBtn = null;
+            Action<string> targetCallback = null;
+            lock (MappingCaptureLock) {
+                if (ActiveMapButton == null && ActiveCustomCaptureCallback == null) return false;
+                if (value != null && value.StartsWith("mse_", StringComparison.OrdinalIgnoreCase) &&
+                    (Environment.TickCount64 - ArmedAtTick) < 200) {
+                    return false;
+                }
+                targetBtn = ActiveMapButton;
+                targetCallback = ActiveCustomCaptureCallback;
+                ActiveMapButton = null;
+                ActiveCustomCaptureCallback = null;
             }
 
-            if (target.IsDisposed) return false;
+            if (targetCallback != null) {
+                var panel = ActiveMappingPanel;
+                if (panel != null && !panel.IsDisposed) {
+                    try {
+                        if (panel.InvokeRequired) panel.BeginInvoke(new Action(() => targetCallback(value)));
+                        else targetCallback(value);
+                        return true;
+                    } catch {
+                        return false;
+                    }
+                }
+                targetCallback(value);
+                return true;
+            }
+
+            if (targetBtn == null || targetBtn.IsDisposed) return false;
             Action saveMapping = () => {
-                if (target.IsDisposed) return;
-                Config.SetValue((string)target.Tag, value);
+                if (targetBtn.IsDisposed) return;
+                Config.SetValue((string)targetBtn.Tag, value);
                 Config.Save();
-                UpdateMapButtonLabel(target);
+                UpdateMapButtonLabel(targetBtn);
             };
 
             try {
-                if (target.InvokeRequired) target.BeginInvoke(saveMapping);
+                if (targetBtn.InvokeRequired) targetBtn.BeginInvoke(saveMapping);
                 else saveMapping();
                 return true;
             } catch {
@@ -55,14 +108,48 @@ namespace PADPlus {
             }
         }
 
-        private static string GetMappingButtonName(int code) {
+        public static string GetMappingButtonName(int code) {
             return (Joycon.Button)code switch {
+                Joycon.Button.DPAD_DOWN => "D-Pad ▼",
+                Joycon.Button.DPAD_RIGHT => "D-Pad ►",
+                Joycon.Button.DPAD_LEFT => "D-Pad ◄",
+                Joycon.Button.DPAD_UP => "D-Pad ▲",
+                Joycon.Button.MINUS => "- (Back)",
+                Joycon.Button.PLUS => "+ (Start)",
+                Joycon.Button.HOME => "Home (Guide)",
+                Joycon.Button.CAPTURE => "Capture",
+                Joycon.Button.STICK => "L3 (Stick Izq)",
+                Joycon.Button.STICK2 => "R3 (Stick Der)",
                 Joycon.Button.SHOULDER_1 => "L (LB)",
                 Joycon.Button.SHOULDER_2 => "ZL (LT)",
                 Joycon.Button.SHOULDER2_1 => "R (RB)",
                 Joycon.Button.SHOULDER2_2 => "ZR (RT)",
                 _ => Enum.GetName(typeof(Joycon.Button), code) ?? ("Botón " + code)
             };
+        }
+
+        public static string FormatMappingSpec(string val) {
+            if (string.IsNullOrEmpty(val) || val == "0" || string.Equals(val, "none", StringComparison.OrdinalIgnoreCase)) {
+                return "Ninguno";
+            }
+            if (string.Equals(val, "default", StringComparison.OrdinalIgnoreCase)) {
+                return "Por defecto";
+            }
+            try {
+                if (val.StartsWith("joy_", StringComparison.OrdinalIgnoreCase)) {
+                    int code = int.Parse(val.Substring(4));
+                    return GetMappingButtonName(code);
+                }
+                if (val.StartsWith("key_", StringComparison.OrdinalIgnoreCase)) {
+                    int code = int.Parse(val.Substring(4));
+                    return Enum.GetName(typeof(WindowsInput.Events.KeyCode), code) ?? ("Key: " + code);
+                }
+                if (val.StartsWith("mse_", StringComparison.OrdinalIgnoreCase)) {
+                    int code = int.Parse(val.Substring(4));
+                    return Enum.GetName(typeof(WindowsInput.Events.ButtonCode), code) ?? ("Mouse: " + code);
+                }
+            } catch { }
+            return val;
         }
 
         public bool allowCalibration = Boolean.Parse(ConfigurationManager.AppSettings["AllowCalibration"]);
@@ -167,9 +254,33 @@ namespace PADPlus {
                 Visible = false
             };
             rightPanel.Controls.Add(panelTesterView);
-            panelTabBar.BringToFront();
-            panelTesterView.BringToFront();
-            panelTabBar.BringToFront();
+
+            // Replace legacy static mapping table with the interactive 2D controller mapper
+            grpXboxLayout.Visible = false;
+            grpMapActions.Visible = false;
+            panelInteractiveMapping = new ControllerMappingPanel();
+            panelInteractiveMapping.GlobalSwapChanged += (key, isChecked) => {
+                SetAppSettingValue(key, isChecked.ToString().ToLower());
+                if (key == "SwapAB" && chkMapSwapAB != null) {
+                    chkMapSwapAB.CheckedChanged -= chkMapSwapAB_CheckedChanged;
+                    chkMapSwapAB.Checked = isChecked;
+                    chkMapSwapAB.CheckedChanged += chkMapSwapAB_CheckedChanged;
+                }
+                if (key == "SwapXY" && chkMapSwapXY != null) {
+                    chkMapSwapXY.CheckedChanged -= chkMapSwapXY_CheckedChanged;
+                    chkMapSwapXY.Checked = isChecked;
+                    chkMapSwapXY.CheckedChanged += chkMapSwapXY_CheckedChanged;
+                }
+                SyncSettingControl(key, isChecked);
+                ReloadAllControllers();
+            };
+            ActiveMappingPanel = panelInteractiveMapping;
+            panelMappingView.Controls.Add(panelInteractiveMapping);
+            panelInteractiveMapping.BringToFront();
+
+            // WinForms Dock processes controls from highest Z-index to lowest.
+            // SendToBack() ensures panelTabBar (Dock.Top) reserves the top 34px before any Dock.Fill view.
+            panelTabBar.SendToBack();
         }
 
         public static void UpdateMapButtonLabel(SplitButton c) {
@@ -987,11 +1098,18 @@ namespace PADPlus {
             btnAutoPair.Enabled = false;
             btnAutoPair.Text = "⏳ Buscando...";
             AppendTextBox("[BT Auto-Pair] Buscando Joy-Cons / Pro Controllers en modo sincronización...\r\n");
-            int paired = await Task.Run(() => BluetoothAutoPairService.ScanAndPairOnce());
-            if (paired > 0) {
-                AppendTextBox($"[BT Auto-Pair] ¡Se detectó y habilitó {paired} mando(s) Switch!\r\n");
+            var scanTask = Task.Run(() => BluetoothAutoPairService.ScanAndPairOnce());
+            var completed = await Task.WhenAny(scanTask, Task.Delay(18000));
+            if (completed != scanTask) {
+                AppendTextBox("[BT Auto-Pair] Tiempo de espera agotado. Si el mando ya aparece en Windows, presiona un botón en él o abre '● BT' arriba.\r\n");
             } else {
-                AppendTextBox("[BT Auto-Pair] No se encontraron mandos nuevos en modo Sync (mantén presionado el botón redondo de sync del Joy-Con hasta que las luces corran).\r\n");
+                int paired = await scanTask;
+                if (paired > 0) {
+                    AppendTextBox($"[BT Auto-Pair] ¡Se detectó y habilitó {paired} mando(s) Switch!\r\n");
+                    _ = Task.Run(() => Program.mgr?.CheckForNewControllers());
+                } else {
+                    AppendTextBox("[BT Auto-Pair] No se encontraron mandos nuevos en modo Sync (mantén presionado el botón redondo de sync del Joy-Con hasta que las luces corran).\r\n");
+                }
             }
             btnAutoPair.Text = "🔄 Sync BT";
             btnAutoPair.Enabled = true;
@@ -1002,9 +1120,12 @@ namespace PADPlus {
             Config.Save();
         }
 
-        public void AppendTextBox(string value) { // https://stackoverflow.com/questions/519233/writing-to-a-textbox-from-another-thread
+        public void AppendTextBox(string value) { // Non-blocking append safe for native/RPC/HID worker threads
+            if (IsDisposed || console == null || console.IsDisposed) return;
             if (InvokeRequired) {
-                this.Invoke(new Action<string>(AppendTextBox), new object[] { value });
+                try {
+                    BeginInvoke(new Action<string>(AppendTextBox), value);
+                } catch { }
                 return;
             }
             console.AppendText(value);
@@ -1351,11 +1472,13 @@ namespace PADPlus {
                         chkMapSwapAB.CheckedChanged -= chkMapSwapAB_CheckedChanged;
                         chkMapSwapAB.Checked = cb.Checked;
                         chkMapSwapAB.CheckedChanged += chkMapSwapAB_CheckedChanged;
+                        panelInteractiveMapping?.SyncExternalSwap("SwapAB", cb.Checked);
                     }
                     if (keyCtl == "SwapXY" && chkMapSwapXY != null) {
                         chkMapSwapXY.CheckedChanged -= chkMapSwapXY_CheckedChanged;
                         chkMapSwapXY.Checked = cb.Checked;
                         chkMapSwapXY.CheckedChanged += chkMapSwapXY_CheckedChanged;
+                        panelInteractiveMapping?.SyncExternalSwap("SwapXY", cb.Checked);
                     }
                     if (keyCtl.Equals("StartWithWindows", StringComparison.OrdinalIgnoreCase)) {
                         ApplyStartWithWindows(cb.Checked);

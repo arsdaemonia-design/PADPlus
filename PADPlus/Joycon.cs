@@ -108,7 +108,17 @@ namespace PADPlus {
         private bool[] buttons_up = new bool[23];
         private bool[] buttons = new bool[23];
         private bool[] down_ = new bool[23];
+        private readonly bool[] physicalButtons = new bool[23];
+        private readonly bool[] physicalDown = new bool[23];
+        private readonly bool[] physicalUp = new bool[23];
+        private Dictionary<int, string> compiledButtonMap;
         private long[] buttons_down_timestamp = new long[23];
+
+        public bool[] GetPhysicalButtonsSnapshot() {
+            lock (physicalButtons) {
+                return (bool[])physicalButtons.Clone();
+            }
+        }
 
         private float[] stick = { 0, 0 };
         private float[] stick2 = { 0, 0 };
@@ -487,6 +497,7 @@ namespace PADPlus {
                 swapXY = profile?.SwapXY ?? globalXY;
                 deadzone = profile?.Deadzone ?? factoryDeadzone;
                 deadzone2 = profile?.Deadzone2 ?? factoryDeadzone2;
+                compiledButtonMap = ControllerProfileService.GetCompiledButtonMap(this);
             } catch { }
         }
 
@@ -1043,37 +1054,48 @@ namespace PADPlus {
 
             DetectShake();
 
-            if (buttons_down[(int)Button.CAPTURE])
-                Simulate(Config.Value("capture"));
-            if (buttons_down[(int)Button.HOME])
-                Simulate(Config.Value("home"));
-            SimulateContinous((int)Button.CAPTURE, Config.Value("capture"));
-            SimulateContinous((int)Button.HOME, Config.Value("home"));
+            bool hasMap = compiledButtonMap != null && compiledButtonMap.Count > 0;
+            if (!hasMap || !compiledButtonMap.ContainsKey((int)Button.CAPTURE)) {
+                if (buttons_down[(int)Button.CAPTURE])
+                    Simulate(Config.Value("capture"));
+                SimulateContinous((int)Button.CAPTURE, Config.Value("capture"));
+            }
+            if (!hasMap || !compiledButtonMap.ContainsKey((int)Button.HOME)) {
+                if (buttons_down[(int)Button.HOME])
+                    Simulate(Config.Value("home"));
+                SimulateContinous((int)Button.HOME, Config.Value("home"));
+            }
 
             if (isLeft) {
-                if (buttons_down[(int)Button.SL])
-                    Simulate(Config.Value("sl_l"), false, false);
-                if (buttons_up[(int)Button.SL])
-                    Simulate(Config.Value("sl_l"), false, true);
-                if (buttons_down[(int)Button.SR])
-                    Simulate(Config.Value("sr_l"), false, false);
-                if (buttons_up[(int)Button.SR])
-                    Simulate(Config.Value("sr_l"), false, true);
-
-                SimulateContinous((int)Button.SL, Config.Value("sl_l"));
-                SimulateContinous((int)Button.SR, Config.Value("sr_l"));
+                if (!hasMap || !compiledButtonMap.ContainsKey((int)Button.SL)) {
+                    if (buttons_down[(int)Button.SL])
+                        Simulate(Config.Value("sl_l"), false, false);
+                    if (buttons_up[(int)Button.SL])
+                        Simulate(Config.Value("sl_l"), false, true);
+                    SimulateContinous((int)Button.SL, Config.Value("sl_l"));
+                }
+                if (!hasMap || !compiledButtonMap.ContainsKey((int)Button.SR)) {
+                    if (buttons_down[(int)Button.SR])
+                        Simulate(Config.Value("sr_l"), false, false);
+                    if (buttons_up[(int)Button.SR])
+                        Simulate(Config.Value("sr_l"), false, true);
+                    SimulateContinous((int)Button.SR, Config.Value("sr_l"));
+                }
             } else {
-                if (buttons_down[(int)Button.SL])
-                    Simulate(Config.Value("sl_r"), false, false);
-                if (buttons_up[(int)Button.SL])
-                    Simulate(Config.Value("sl_r"), false, true);
-                if (buttons_down[(int)Button.SR])
-                    Simulate(Config.Value("sr_r"), false, false);
-                if (buttons_up[(int)Button.SR])
-                    Simulate(Config.Value("sr_r"), false, true);
-
-                SimulateContinous((int)Button.SL, Config.Value("sl_r"));
-                SimulateContinous((int)Button.SR, Config.Value("sr_r"));
+                if (!hasMap || !compiledButtonMap.ContainsKey((int)Button.SL)) {
+                    if (buttons_down[(int)Button.SL])
+                        Simulate(Config.Value("sl_r"), false, false);
+                    if (buttons_up[(int)Button.SL])
+                        Simulate(Config.Value("sl_r"), false, true);
+                    SimulateContinous((int)Button.SL, Config.Value("sl_r"));
+                }
+                if (!hasMap || !compiledButtonMap.ContainsKey((int)Button.SR)) {
+                    if (buttons_down[(int)Button.SR])
+                        Simulate(Config.Value("sr_r"), false, false);
+                    if (buttons_up[(int)Button.SR])
+                        Simulate(Config.Value("sr_r"), false, true);
+                    SimulateContinous((int)Button.SR, Config.Value("sr_r"));
+                }
             }
 
             // Filtered IMU data
@@ -1268,6 +1290,8 @@ namespace PADPlus {
                     if (report_buf.Length > 5) {
                         buttons[(int)Button.CHAT] = (report_buf[5] & 0x01) != 0;
                     }
+
+                    UpdateButtonTransitionsAndMappings();
                 }
                 return 0;
             }
@@ -1361,26 +1385,72 @@ namespace PADPlus {
                     buttons[(int)Button.MINUS] = other.buttons[(int)Button.MINUS];
                 }
 
-                long timestamp = Stopwatch.GetTimestamp();
+                UpdateButtonTransitionsAndMappings();
+            }
 
-                lock (buttons_up) {
-                    lock (buttons_down) {
-                        bool changed = false;
-                        for (int i = 0; i < buttons.Length; ++i) {
-                            buttons_up[i] = (down_[i] & !buttons[i]);
-                            buttons_down[i] = (!down_[i] & buttons[i]);
-                            if (down_[i] != buttons[i])
-                                buttons_down_timestamp[i] = (buttons[i] ? timestamp : -1);
-                            if (buttons_up[i] || buttons_down[i])
-                                changed = true;
-                        }
+            return 0;
+        }
 
-                        inactivity = (changed) ? timestamp : inactivity;
+        private void UpdateButtonTransitionsAndMappings() {
+            lock (physicalButtons) {
+                for (int i = 0; i < buttons.Length && i < physicalButtons.Length; ++i) {
+                    bool prevPhys = physicalButtons[i];
+                    physicalButtons[i] = buttons[i];
+                    physicalDown[i] = !prevPhys && buttons[i];
+                    physicalUp[i] = prevPhys && !buttons[i];
+                }
+            }
+
+            var map = compiledButtonMap;
+            if (!MainForm.IsCapturingMapping && map != null && map.Count > 0) {
+                bool[] src;
+                bool[] physDownSnap;
+                bool[] physUpSnap;
+                lock (physicalButtons) {
+                    src = (bool[])physicalButtons.Clone();
+                    physDownSnap = (bool[])physicalDown.Clone();
+                    physUpSnap = (bool[])physicalUp.Clone();
+                }
+
+                foreach (int srcIdx in map.Keys) {
+                    if (srcIdx >= 0 && srcIdx < buttons.Length) {
+                        buttons[srcIdx] = false;
+                    }
+                }
+
+                foreach (var kvp in map) {
+                    int srcIdx = kvp.Key;
+                    string spec = kvp.Value;
+                    if (srcIdx < 0 || srcIdx >= buttons.Length || string.IsNullOrEmpty(spec) || spec == "none" || spec == "0")
+                        continue;
+
+                    if (spec.StartsWith("joy_", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(spec.Substring(4), out int dstIdx) &&
+                        dstIdx >= 0 && dstIdx < buttons.Length) {
+                        buttons[dstIdx] |= src[srcIdx];
+                    } else if (spec.StartsWith("key_", StringComparison.OrdinalIgnoreCase) ||
+                               spec.StartsWith("mse_", StringComparison.OrdinalIgnoreCase)) {
+                        if (physDownSnap[srcIdx]) Simulate(spec, false, false);
+                        if (physUpSnap[srcIdx]) Simulate(spec, false, true);
                     }
                 }
             }
 
-            return 0;
+            long timestamp = Stopwatch.GetTimestamp();
+            lock (buttons_up) {
+                lock (buttons_down) {
+                    bool changed = false;
+                    for (int i = 0; i < buttons.Length; ++i) {
+                        buttons_up[i] = (down_[i] & !buttons[i]);
+                        buttons_down[i] = (!down_[i] & buttons[i]);
+                        if (down_[i] != buttons[i])
+                            buttons_down_timestamp[i] = (buttons[i] ? timestamp : -1);
+                        if (buttons_up[i] || buttons_down[i])
+                            changed = true;
+                    }
+                    inactivity = (changed) ? timestamp : inactivity;
+                }
+            }
         }
 
         private void ProcessGenericDirectInput(byte[] raw_buf, int ret) {
@@ -1448,13 +1518,8 @@ namespace PADPlus {
                 }
             }
 
-            lock (buttons_up) {
-                lock (buttons_down) {
-                    for (int i = 0; i < buttons.Length; ++i) {
-                        buttons_up[i] = down_[i] && !buttons[i];
-                        buttons_down[i] = !down_[i] && buttons[i];
-                    }
-                }
+            lock (buttons) {
+                UpdateButtonTransitionsAndMappings();
             }
             CaptureControllerMapping();
 
@@ -1466,9 +1531,11 @@ namespace PADPlus {
         }
 
         private bool CaptureControllerMapping() {
-            for (int i = 0; i < buttons_down.Length; ++i) {
-                if (buttons_down[i] && MainForm.TryCaptureMapping("joy_" + i))
-                    return true;
+            lock (physicalButtons) {
+                for (int i = 0; i < physicalDown.Length; ++i) {
+                    if (physicalDown[i] && MainForm.TryCaptureMapping("joy_" + i))
+                        return true;
+                }
             }
             return false;
         }
