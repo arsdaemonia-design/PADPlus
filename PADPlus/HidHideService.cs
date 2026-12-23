@@ -13,6 +13,7 @@ namespace PADPlus {
             Path.Combine(AppContext.BaseDirectory, "Drivers", "HidHideCLI.exe")
         };
 
+        private static readonly object _syncLock = new object();
         private static string _cliPath = null;
         private static readonly HashSet<string> _hiddenDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly string[] CompanionHidHideApps = new string[] {
@@ -47,18 +48,23 @@ namespace PADPlus {
             }
 
             try {
-                _unhideCompleted = false;
+                bool wasAlreadyOn;
                 string cloakState = RunCli("--cloak-state", captureOutput: true);
-                _wasCloakAlreadyOn = cloakState != null && cloakState.IndexOf("--cloak-on", StringComparison.OrdinalIgnoreCase) >= 0;
+                wasAlreadyOn = cloakState != null && cloakState.IndexOf("--cloak-on", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                lock (_syncLock) {
+                    _unhideCompleted = false;
+                    _wasCloakAlreadyOn = wasAlreadyOn;
+                }
 
                 // Registrar PAD+.exe en la lista blanca de HidHide
                 string currentExe = Process.GetCurrentProcess().MainModule?.FileName;
                 if (!string.IsNullOrEmpty(currentExe)) {
                     RunCli($"--app-reg \"{currentExe}\"");
-                    if (!_wasCloakAlreadyOn) {
+                    if (!wasAlreadyOn) {
                         RunCli("--cloak-on");
                     }
-                    OnLog?.Invoke(_wasCloakAlreadyOn
+                    OnLog?.Invoke(wasAlreadyOn
                         ? "[HidHide] PAD+ registrado en lista blanca (cloaking ya estaba activo por otra app)."
                         : "[HidHide] PAD+ registrado en lista blanca y cloaking activado.");
                 }
@@ -74,10 +80,21 @@ namespace PADPlus {
                 // Extraer el Device Instance Path típico de Windows HID
                 // Formato hidapi: \\?\hid#vid_057e&pid_2009&col01#...#{4d1e55b2-f16f-11cf-88cb-001111000030}
                 string devInstance = FormatDeviceInstanceId(hidPath);
-                if (!string.IsNullOrEmpty(devInstance) && !_hiddenDevices.Contains(devInstance)) {
-                    _unhideCompleted = false;
+                if (string.IsNullOrEmpty(devInstance)) return;
+
+                bool shouldHide;
+                lock (_syncLock) {
+                    shouldHide = !_hiddenDevices.Contains(devInstance);
+                    if (shouldHide) {
+                        _unhideCompleted = false;
+                    }
+                }
+
+                if (shouldHide) {
                     RunCli($"--dev-hide \"{devInstance}\"");
-                    _hiddenDevices.Add(devInstance);
+                    lock (_syncLock) {
+                        _hiddenDevices.Add(devInstance);
+                    }
                     OnLog?.Invoke($"[HidHide] Ocultado mando Switch DirectInput: {devInstance}");
                 }
             } catch (Exception ex) {
@@ -89,10 +106,18 @@ namespace PADPlus {
             if (!IsInstalled || string.IsNullOrWhiteSpace(hidPath)) return;
 
             string devInstance = FormatDeviceInstanceId(hidPath);
-            if (string.IsNullOrEmpty(devInstance) || !_hiddenDevices.Contains(devInstance)) return;
+            if (string.IsNullOrEmpty(devInstance)) return;
+
+            bool isTracked;
+            lock (_syncLock) {
+                isTracked = _hiddenDevices.Contains(devInstance);
+            }
+            if (!isTracked) return;
 
             if (RunCli($"--dev-unhide \"{devInstance}\"") != null) {
-                _hiddenDevices.Remove(devInstance);
+                lock (_syncLock) {
+                    _hiddenDevices.Remove(devInstance);
+                }
                 OnLog?.Invoke($"[HidHide] Dispositivo devuelto a Windows: {devInstance}");
             } else {
                 OnLog?.Invoke($"[HidHide] No se pudo restaurar el dispositivo: {devInstance}");
@@ -101,22 +126,29 @@ namespace PADPlus {
 
         public static void UnhideAll() {
             if (!IsInstalled) return;
-            if (_unhideCompleted) return;
+
+            List<string> snapshot;
+            bool wasAlreadyOn;
+            lock (_syncLock) {
+                if (_unhideCompleted) return;
+                snapshot = new List<string>(_hiddenDevices);
+                _hiddenDevices.Clear();
+                wasAlreadyOn = _wasCloakAlreadyOn;
+                _unhideCompleted = true;
+            }
 
             try {
-                foreach (var devInstance in _hiddenDevices) {
+                foreach (var devInstance in snapshot) {
                     RunCli($"--dev-unhide \"{devInstance}\"");
                 }
-                _hiddenDevices.Clear();
 
-                bool keepCloakActive = _wasCloakAlreadyOn || IsOtherHidHideAppRunning();
+                bool keepCloakActive = wasAlreadyOn || IsOtherHidHideAppRunning();
                 if (!keepCloakActive) {
                     RunCli("--cloak-off");
                     OnLog?.Invoke("[HidHide] Mandos desocultados y cloaking desactivado.");
                 } else {
                     OnLog?.Invoke("[HidHide] Mandos de PAD+ restaurados. Cloaking mantenido activo para convivir con otras apps (ej. Handheld Companion).");
                 }
-                _unhideCompleted = true;
             } catch (Exception ex) {
                 OnLog?.Invoke($"[HidHide] Error al desocultar dispositivos: {ex.Message}");
             }

@@ -120,12 +120,21 @@ namespace PADPlus {
         private byte[] stick_raw = { 0, 0, 0 };
         private UInt16[] stick_cal = { 0, 0, 0, 0, 0, 0 };
         private UInt16 deadzone;
+        private UInt16 factoryDeadzone = 200;
         private UInt16[] stick_precal = { 0, 0 };
+        private float[] rawStickNorm = { 0, 0 };
 
         private byte[] stick2_raw = { 0, 0, 0 };
         private UInt16[] stick2_cal = { 0, 0, 0, 0, 0, 0 };
         private UInt16 deadzone2;
+        private UInt16 factoryDeadzone2 = 200;
         private UInt16[] stick2_precal = { 0, 0 };
+        private float[] rawStick2Norm = { 0, 0 };
+
+        public ushort Deadzone1 => deadzone;
+        public ushort Deadzone2 => deadzone2;
+        public ushort FactoryDeadzone1 => factoryDeadzone;
+        public ushort FactoryDeadzone2 => factoryDeadzone2;
 
         private bool stop_polling = true;
         private bool imu_enabled = false;
@@ -340,6 +349,7 @@ namespace PADPlus {
             if (showAsXInput && Program.emClient != null) {
                 try {
                     out_xbox = new OutputControllerXbox360();
+                    out_xbox.UserIndexChanged += OnXboxUserIndexChanged;
                     if (toRumble)
                         out_xbox.FeedbackReceived += ReceiveRumble;
                 } catch {
@@ -381,6 +391,93 @@ namespace PADPlus {
             }
         }
 
+        public void OnXboxUserIndexChanged(int userIndex) {
+            if (XInputPlayerNumber != _lastDisplayedPlayer) {
+                RefreshSlotVisual();
+            }
+        }
+
+        public string GetDisplayName() {
+            string prefix = XInputPlayerNumber.HasValue ? $"P{XInputPlayerNumber.Value} - " : "";
+            if (isGenericDirectInput) return prefix + "DirectInput Genérico (USB)";
+            if (isSwitch2) {
+                if (isPro) return prefix + "Switch 2 Pro / GC";
+                return prefix + (isLeft ? "Switch 2 Joy-Con (L)" : "Switch 2 Joy-Con (R)");
+            }
+            if (isSnes) return prefix + "SNES Controller";
+            if (is64) return prefix + "N64 Controller";
+            if (isPro) return prefix + "Pro Controller";
+            if (other != null && other != this) return prefix + "Joy-Con (L + R)";
+            return prefix + (isLeft ? "Joy-Con (L)" : "Joy-Con (R)");
+        }
+
+        public struct TesterSnapshot {
+            public string Name;
+            public int? PlayerNumber;
+            public float RawLX, RawLY, OutLX, OutLY;
+            public float RawRX, RawRY, OutRX, OutRY;
+            public float Dz1Frac, Dz2Frac;
+            public ushort Dz1, Dz2;
+            public float GyroX, GyroY, GyroZ;
+            public bool HasSecondStick;
+            public bool HasGyro;
+            public OutputControllerXbox360InputState XInput;
+        }
+
+        public TesterSnapshot GetTesterSnapshot() {
+            var snap = new TesterSnapshot {
+                Name = GetDisplayName(),
+                PlayerNumber = XInputPlayerNumber,
+                HasSecondStick = isPro || (other != null && other != this),
+                HasGyro = !(isSnes || is64 || isGenericDirectInput),
+                Dz1 = deadzone,
+                Dz2 = isPro ? deadzone2 : ((other != null && other != this) ? other.deadzone : deadzone2)
+            };
+
+            if (isPro) {
+                snap.RawLX = rawStickNorm[0]; snap.RawLY = rawStickNorm[1];
+                snap.OutLX = stick[0]; snap.OutLY = stick[1];
+                snap.RawRX = rawStick2Norm[0]; snap.RawRY = rawStick2Norm[1];
+                snap.OutRX = stick2[0]; snap.OutRY = stick2[1];
+                float d1 = stick_cal[0] > 0 ? stick_cal[0] : 1920f;
+                float d2 = stick2_cal[0] > 0 ? stick2_cal[0] : 1920f;
+                if (isGenericDirectInput) { d1 = 1920f; d2 = 1920f; }
+                snap.Dz1Frac = Math.Clamp(deadzone / d1, 0f, 0.5f);
+                snap.Dz2Frac = Math.Clamp(deadzone2 / d2, 0f, 0.5f);
+            } else if (other != null && other != this) {
+                Joycon leftJc = isLeft ? this : other;
+                Joycon rightJc = isLeft ? other : this;
+                snap.RawLX = leftJc.rawStickNorm[0]; snap.RawLY = leftJc.rawStickNorm[1];
+                snap.OutLX = leftJc.stick[0]; snap.OutLY = leftJc.stick[1];
+                snap.RawRX = rightJc.rawStickNorm[0]; snap.RawRY = rightJc.rawStickNorm[1];
+                snap.OutRX = rightJc.stick[0]; snap.OutRY = rightJc.stick[1];
+                float d1 = leftJc.stick_cal[0] > 0 ? leftJc.stick_cal[0] : 1920f;
+                float d2 = rightJc.stick_cal[0] > 0 ? rightJc.stick_cal[0] : 1920f;
+                snap.Dz1 = leftJc.deadzone;
+                snap.Dz2 = rightJc.deadzone;
+                snap.Dz1Frac = Math.Clamp(leftJc.deadzone / d1, 0f, 0.5f);
+                snap.Dz2Frac = Math.Clamp(rightJc.deadzone / d2, 0f, 0.5f);
+            } else {
+                snap.RawLX = rawStickNorm[0]; snap.RawLY = rawStickNorm[1];
+                snap.OutLX = stick[0]; snap.OutLY = stick[1];
+                float d1 = stick_cal[0] > 0 ? stick_cal[0] : 1920f;
+                snap.Dz1Frac = Math.Clamp(deadzone / d1, 0f, 0.5f);
+            }
+
+            snap.GyroX = gyr_g.X;
+            snap.GyroY = gyr_g.Y;
+            snap.GyroZ = gyr_g.Z;
+
+            var activeXbox = out_xbox ?? (other != null && other != this ? other.out_xbox : null);
+            if (activeXbox != null) {
+                snap.XInput = activeXbox.CurrentState;
+            } else if (!is64) {
+                snap.XInput = MapToXbox360Input(this);
+            }
+
+            return snap;
+        }
+
         public void ApplyControllerProfile() {
             try {
                 bool globalAB = Boolean.Parse(ConfigurationManager.AppSettings["SwapAB"]);
@@ -388,7 +485,28 @@ namespace PADPlus {
                 var profile = ControllerProfileService.GetProfile(this);
                 swapAB = profile?.SwapAB ?? globalAB;
                 swapXY = profile?.SwapXY ?? globalXY;
+                deadzone = profile?.Deadzone ?? factoryDeadzone;
+                deadzone2 = profile?.Deadzone2 ?? factoryDeadzone2;
             } catch { }
+        }
+
+        public void SetDeadzoneLive(ushort dz1, ushort dz2, bool saveProfile) {
+            if (!isPro && other != null && other != this) {
+                Joycon leftJc = isLeft ? this : other;
+                Joycon rightJc = isLeft ? other : this;
+                leftJc.deadzone = dz1;
+                rightJc.deadzone = dz2;
+                if (saveProfile) {
+                    ControllerProfileService.SetDeadzones(leftJc, dz1, null);
+                    ControllerProfileService.SetDeadzones(rightJc, dz2, null);
+                }
+            } else {
+                deadzone = dz1;
+                deadzone2 = dz2;
+                if (saveProfile) {
+                    ControllerProfileService.SetDeadzones(this, dz1, dz2);
+                }
+            }
         }
 
         public void ReceiveRumble(Xbox360FeedbackReceivedEventArgs e) {
@@ -442,6 +560,11 @@ namespace PADPlus {
 
             if (this.isGenericDirectInput) {
                 battery = 4;
+                factoryDeadzone = 200;
+                factoryDeadzone2 = 200;
+                deadzone = factoryDeadzone;
+                deadzone2 = factoryDeadzone2;
+                ApplyControllerProfile();
                 state = state_.IMU_DATA_OK;
                 HIDapi.hid_set_nonblocking(handle, 1);
                 BatteryChanged();
@@ -1104,7 +1227,7 @@ namespace PADPlus {
 
                 stick_precal[0] = (UInt16)(stick_raw[0] | ((stick_raw[1] & 0x0F) << 8));
                 stick_precal[1] = (UInt16)((stick_raw[1] >> 4) | (stick_raw[2] << 4));
-                stick = CenterSticks(stick_precal, stick_cal, deadzone, isLeft ? stickScalingFactor : stickScalingFactor2);
+                stick = CenterSticks(stick_precal, stick_cal, deadzone, isLeft ? stickScalingFactor : stickScalingFactor2, out rawStickNorm);
 
                 if (isPro) {
                     stick2_raw[0] = report_buf[9];
@@ -1113,7 +1236,7 @@ namespace PADPlus {
 
                     stick2_precal[0] = (UInt16)(stick2_raw[0] | ((stick2_raw[1] & 0x0F) << 8));
                     stick2_precal[1] = (UInt16)((stick2_raw[1] >> 4) | (stick2_raw[2] << 4));
-                    stick2 = CenterSticks(stick2_precal, stick2_cal, deadzone2, stickScalingFactor2);
+                    stick2 = CenterSticks(stick2_precal, stick2_cal, deadzone2, stickScalingFactor2, out rawStick2Norm);
                 }
 
                 lock (buttons) {
@@ -1162,12 +1285,12 @@ namespace PADPlus {
 
                 stick_precal[0] = (UInt16)(stick_raw[0] | ((stick_raw[1] & 0xf) << 8));
                 stick_precal[1] = (UInt16)((stick_raw[1] >> 4) | (stick_raw[2] << 4));
-                stick = CenterSticks(stick_precal, stick_cal, deadzone, isLeft ? stickScalingFactor : stickScalingFactor2);
+                stick = CenterSticks(stick_precal, stick_cal, deadzone, isLeft ? stickScalingFactor : stickScalingFactor2, out rawStickNorm);
 
                 if (isPro) {
                     stick2_precal[0] = (UInt16)(stick2_raw[0] | ((stick2_raw[1] & 0xf) << 8));
                     stick2_precal[1] = (UInt16)((stick2_raw[1] >> 4) | (stick2_raw[2] << 4));
-                    stick2 = CenterSticks(stick2_precal, stick2_cal, deadzone2, stickScalingFactor2);
+                    stick2 = CenterSticks(stick2_precal, stick2_cal, deadzone2, stickScalingFactor2, out rawStick2Norm);
                 }
 
                 // Read other Joycon's sticks
@@ -1264,16 +1387,21 @@ namespace PADPlus {
             if (ret < 5) return;
 
             // DirectInput standard axes (0..255, center 128)
-            float lx = (raw_buf[1] - 128f) / 127f;
-            float ly = -(raw_buf[2] - 128f) / 127f; // Inverted so +Y is up
-            float rx = (raw_buf[3] - 128f) / 127f;
-            float ry = -(raw_buf[4] - 128f) / 127f;
+            float lx = Math.Clamp((raw_buf[1] - 128f) / 127f, -1.0f, 1.0f);
+            float ly = Math.Clamp(-(raw_buf[2] - 128f) / 127f, -1.0f, 1.0f); // Inverted so +Y is up
+            float rx = Math.Clamp((raw_buf[3] - 128f) / 127f, -1.0f, 1.0f);
+            float ry = Math.Clamp(-(raw_buf[4] - 128f) / 127f, -1.0f, 1.0f);
 
-            // Apply 0.12f radial deadzone
+            rawStickNorm = new[] { lx, ly };
+            rawStick2Norm = new[] { rx, ry };
+
+            // Apply configurable radial deadzone (default 200/1920 ≈ 0.104f)
+            float dz1Frac = Math.Clamp(deadzone / 1920f, 0.0f, 0.5f);
+            float dz2Frac = Math.Clamp(deadzone2 / 1920f, 0.0f, 0.5f);
             float lMag = (float)Math.Sqrt(lx * lx + ly * ly);
-            if (lMag < 0.12f) { lx = 0; ly = 0; }
+            if (lMag < dz1Frac) { lx = 0; ly = 0; }
             float rMag = (float)Math.Sqrt(rx * rx + ry * ry);
-            if (rMag < 0.12f) { rx = 0; ry = 0; }
+            if (rMag < dz2Frac) { rx = 0; ry = 0; }
 
             stick[0] = Math.Clamp(lx, -1.0f, 1.0f);
             stick[1] = Math.Clamp(ly, -1.0f, 1.0f);
@@ -1449,18 +1577,24 @@ namespace PADPlus {
         }
 
         // Should really be called calculating stick data
-        private float[] CenterSticks(UInt16[] vals, ushort[] cal, ushort dz, float scaling_factor) {
+        private float[] CenterSticks(UInt16[] vals, ushort[] cal, ushort dz, float scaling_factor, out float[] rawNorm) {
             ushort[] t = cal;
 
             float[] s = { 0, 0 };
             float dx = vals[0] - t[2], dy = vals[1] - t[3];
-            if (Math.Abs(dx * dx + dy * dy) < dz * dz)
-                return s;
 
             float divX = (dx > 0 ? t[0] : t[4]);
             float divY = (dy > 0 ? t[1] : t[5]);
             if (divX <= 0) divX = 0x780;
             if (divY <= 0) divY = 0x780;
+
+            rawNorm = new[] {
+                Math.Clamp(dx / divX, -1.0f, 1.0f),
+                Math.Clamp(dy / divY, -1.0f, 1.0f)
+            };
+
+            if (Math.Abs(dx * dx + dy * dy) < dz * dz)
+                return s;
 
             s[0] = dx / divX;
             s[1] = dy / divY;
@@ -1547,10 +1681,13 @@ namespace PADPlus {
             if (isSwitch2) {
                 stick_cal[0] = 0x800; stick_cal[1] = 0x800; stick_cal[2] = 0x800;
                 stick_cal[3] = 0x800; stick_cal[4] = 0x800; stick_cal[5] = 0x800;
-                deadzone = 200;
+                factoryDeadzone = 200;
+                deadzone = factoryDeadzone;
                 stick2_cal[0] = 0x800; stick2_cal[1] = 0x800; stick2_cal[2] = 0x800;
                 stick2_cal[3] = 0x800; stick2_cal[4] = 0x800; stick2_cal[5] = 0x800;
-                deadzone2 = 200;
+                factoryDeadzone2 = 200;
+                deadzone2 = factoryDeadzone2;
+                ApplyControllerProfile();
                 return;
             }
 
@@ -1562,11 +1699,14 @@ namespace PADPlus {
                 ushort[] temp2 = (ushort[])ConfigurationManager.AppSettings["stick_cal"].Split(',').Select(s => ushort.Parse(s.Substring(2), System.Globalization.NumberStyles.HexNumber)).ToArray();
                 stick_cal[0] = temp2[0]; stick_cal[1] = temp2[1]; stick_cal[2] = temp2[2];
                 stick_cal[3] = temp2[3]; stick_cal[4] = temp2[4]; stick_cal[5] = temp2[5];
-                deadzone = ushort.Parse(ConfigurationManager.AppSettings["deadzone"]);
+                factoryDeadzone = ushort.Parse(ConfigurationManager.AppSettings["deadzone"]);
+                deadzone = factoryDeadzone;
                 temp2 = (ushort[])ConfigurationManager.AppSettings["stick2_cal"].Split(',').Select(s => ushort.Parse(s.Substring(2), System.Globalization.NumberStyles.HexNumber)).ToArray();
                 stick2_cal[0] = temp2[0]; stick2_cal[1] = temp2[1]; stick2_cal[2] = temp2[2];
                 stick2_cal[3] = temp2[3]; stick2_cal[4] = temp2[4]; stick2_cal[5] = temp2[5];
-                deadzone2 = ushort.Parse(ConfigurationManager.AppSettings["deadzone2"]);
+                factoryDeadzone2 = ushort.Parse(ConfigurationManager.AppSettings["deadzone2"]);
+                deadzone2 = factoryDeadzone2;
+                ApplyControllerProfile();
                 return;
             }
 
@@ -1631,6 +1771,9 @@ namespace PADPlus {
 
             buf_ = ReadSPI(0x60, (isLeft ? (byte)0x86 : (byte)0x98), 16);
             deadzone = (UInt16)((buf_[4] << 8) & 0xF00 | buf_[3]);
+            factoryDeadzone = deadzone;
+            factoryDeadzone2 = deadzone2;
+            ApplyControllerProfile();
 
             buf_ = ReadSPI(0x80, 0x28, 10);
             acc_neutral[0] = (Int16)(buf_[0] | ((buf_[1] << 8) & 0xff00));

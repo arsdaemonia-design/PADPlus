@@ -21,6 +21,8 @@ namespace PADPlus {
         private static SplitButton ActiveMapButton = null;
         private static readonly object MappingCaptureLock = new();
         private readonly List<Button> disconnectSlotButtons = new();
+        private Button btnTabTester;
+        private GamepadTesterPanel panelTesterView;
 
         public static void ArmMappingCapture(SplitButton button) {
             lock (MappingCaptureLock) {
@@ -140,7 +142,34 @@ namespace PADPlus {
 
             PopulateSettingsTable();
             InitializeMappingView();
+            InitializeTesterTab();
             InitializeSlotProfileMenu();
+        }
+
+        private void InitializeTesterTab() {
+            btnTabTester = new Button {
+                BackColor = Color.FromArgb(38, 42, 50),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+                ForeColor = Color.White,
+                Location = new Point(260, 2),
+                Name = "btnTabTester",
+                Size = new Size(82, 30),
+                TabIndex = 3,
+                Text = "🔎 Test",
+                UseVisualStyleBackColor = false
+            };
+            btnTabTester.FlatAppearance.BorderSize = 0;
+            btnTabTester.Click += (_, _) => ShowRightPanelTab(3);
+            panelTabBar.Controls.Add(btnTabTester);
+
+            panelTesterView = new GamepadTesterPanel {
+                Visible = false
+            };
+            rightPanel.Controls.Add(panelTesterView);
+            panelTabBar.BringToFront();
+            panelTesterView.BringToFront();
+            panelTabBar.BringToFront();
         }
 
         public static void UpdateMapButtonLabel(SplitButton c) {
@@ -621,13 +650,27 @@ namespace PADPlus {
                 rightPanel.SetBounds(leftEdge, 10, rightWidth, this.ClientSize.Height - 20);
 
                 if (panelTabBar != null && btnTabSettings != null && btnTabMapping != null && btnTab3rdParty != null) {
-                    int thirdTab = (panelTabBar.Width - 18) / 3;
-                    if (thirdTab > 60) {
-                        btnTabSettings.Width = thirdTab;
-                        btnTabMapping.Left = btnTabSettings.Right + 4;
-                        btnTabMapping.Width = thirdTab;
-                        btnTab3rdParty.Left = btnTabMapping.Right + 4;
-                        btnTab3rdParty.Width = thirdTab;
+                    if (btnTabTester != null) {
+                        int quarterTab = (panelTabBar.Width - 22) / 4;
+                        if (quarterTab > 50) {
+                            btnTabSettings.Left = 2;
+                            btnTabSettings.Width = quarterTab;
+                            btnTabMapping.Left = btnTabSettings.Right + 4;
+                            btnTabMapping.Width = quarterTab;
+                            btnTab3rdParty.Left = btnTabMapping.Right + 4;
+                            btnTab3rdParty.Width = quarterTab;
+                            btnTabTester.Left = btnTab3rdParty.Right + 4;
+                            btnTabTester.Width = quarterTab;
+                        }
+                    } else {
+                        int thirdTab = (panelTabBar.Width - 18) / 3;
+                        if (thirdTab > 60) {
+                            btnTabSettings.Width = thirdTab;
+                            btnTabMapping.Left = btnTabSettings.Right + 4;
+                            btnTabMapping.Width = thirdTab;
+                            btnTab3rdParty.Left = btnTabMapping.Right + 4;
+                            btnTab3rdParty.Width = thirdTab;
+                        }
                     }
                 }
             }
@@ -655,6 +698,9 @@ namespace PADPlus {
             panelSettingsView.Visible = (tabIndex == 0);
             panelMappingView.Visible = (tabIndex == 1);
             panel3rdPartyView.Visible = (tabIndex == 2);
+            if (panelTesterView != null) {
+                panelTesterView.Visible = (tabIndex == 3);
+            }
 
             Color activeTabBg = Color.FromArgb(40, 120, 220);
             Color inactiveTabBg = Color.FromArgb(38, 42, 50);
@@ -662,6 +708,9 @@ namespace PADPlus {
             btnTabSettings.BackColor = (tabIndex == 0) ? activeTabBg : inactiveTabBg;
             btnTabMapping.BackColor = (tabIndex == 1) ? activeTabBg : inactiveTabBg;
             btnTab3rdParty.BackColor = (tabIndex == 2) ? activeTabBg : inactiveTabBg;
+            if (btnTabTester != null) {
+                btnTabTester.BackColor = (tabIndex == 3) ? activeTabBg : inactiveTabBg;
+            }
 
             if (tabIndex == 2) {
                 Refresh3rdPartyAllControllers();
@@ -706,8 +755,12 @@ namespace PADPlus {
 
             Program.Start();
 
-            chkMapSwapAB.Checked = Config.Value("SwapAB").ToLower() == "true";
-            chkMapSwapXY.Checked = Config.Value("SwapXY").ToLower() == "true";
+            chkMapSwapAB.CheckedChanged -= chkMapSwapAB_CheckedChanged;
+            chkMapSwapXY.CheckedChanged -= chkMapSwapXY_CheckedChanged;
+            chkMapSwapAB.Checked = string.Equals(ConfigurationManager.AppSettings["SwapAB"], "true", StringComparison.OrdinalIgnoreCase);
+            chkMapSwapXY.Checked = string.Equals(ConfigurationManager.AppSettings["SwapXY"], "true", StringComparison.OrdinalIgnoreCase);
+            chkMapSwapAB.CheckedChanged += chkMapSwapAB_CheckedChanged;
+            chkMapSwapXY.CheckedChanged += chkMapSwapXY_CheckedChanged;
 
             passiveScanBox.Checked = Config.IntValue("ProgressiveScan") == 1;
             startInTrayBox.Checked = Config.IntValue("StartInTray") == 1;
@@ -1199,6 +1252,7 @@ namespace PADPlus {
         void ReenableViGEm(Joycon v) {
             if (showAsXInput && v.out_xbox == null) {
                 v.out_xbox = new Controller.OutputControllerXbox360();
+                v.out_xbox.UserIndexChanged += v.OnXboxUserIndexChanged;
 
                 if (toRumble)
                     v.out_xbox.FeedbackReceived += v.ReceiveRumble;
@@ -1228,16 +1282,30 @@ namespace PADPlus {
             }
         }
 
+        private void SetAppSettingValue(string key, string value) {
+            try {
+                var configFile = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None);
+                var settings = configFile.AppSettings.Settings;
+                if (settings[key] != null) {
+                    settings[key].Value = value;
+                } else {
+                    settings.Add(key, value);
+                }
+                configFile.Save(ConfigurationSaveMode.Modified);
+                ConfigurationManager.RefreshSection("appSettings");
+            } catch (Exception ex) {
+                AppendTextBox($"Error al guardar {key}: {ex.Message}\r\n");
+            }
+        }
+
         private void chkMapSwapAB_CheckedChanged(object sender, EventArgs e) {
-            Config.SetValue("SwapAB", chkMapSwapAB.Checked.ToString().ToLower());
-            Config.Save();
+            SetAppSettingValue("SwapAB", chkMapSwapAB.Checked.ToString().ToLower());
             ReloadAllControllers();
             SyncSettingControl("SwapAB", chkMapSwapAB.Checked);
         }
 
         private void chkMapSwapXY_CheckedChanged(object sender, EventArgs e) {
-            Config.SetValue("SwapXY", chkMapSwapXY.Checked.ToString().ToLower());
-            Config.Save();
+            SetAppSettingValue("SwapXY", chkMapSwapXY.Checked.ToString().ToLower());
             ReloadAllControllers();
             SyncSettingControl("SwapXY", chkMapSwapXY.Checked);
         }

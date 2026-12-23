@@ -73,6 +73,8 @@ namespace PADPlus.Controller {
 		private OutputControllerXbox360InputState current_state;
 		private int? _userIndex;
 
+		public OutputControllerXbox360InputState CurrentState => current_state;
+
 		public int? UserIndex {
 			get {
 				if (_userIndex.HasValue) return _userIndex;
@@ -86,6 +88,7 @@ namespace PADPlus.Controller {
 		public delegate void Xbox360FeedbackReceivedEventHandler(Xbox360FeedbackReceivedEventArgs e);
 
 		public event Xbox360FeedbackReceivedEventHandler FeedbackReceived;
+		public event Action<int> UserIndexChanged;
 
 		public OutputControllerXbox360() {
 			if (Program.emClient == null)
@@ -108,7 +111,11 @@ namespace PADPlus.Controller {
 
 		private void FeedbackReceivedRcv(object _sender, Xbox360FeedbackReceivedEventArgs e) {
 			if (e != null && e.LedNumber <= 3) {
-				_userIndex = e.LedNumber;
+				int newIdx = e.LedNumber;
+				if (_userIndex != newIdx) {
+					_userIndex = newIdx;
+					UserIndexChanged?.Invoke(newIdx);
+				}
 			}
             if(FeedbackReceived!=null)
 			    FeedbackReceived(e);
@@ -127,7 +134,9 @@ namespace PADPlus.Controller {
 		public void Connect() {
 			xbox_controller.Connect();
 			try {
-				_userIndex = xbox_controller.UserIndex;
+				int idx = xbox_controller.UserIndex;
+				_userIndex = idx;
+				UserIndexChanged?.Invoke(idx);
 			} catch { }
 			DoUpdateInput(new OutputControllerXbox360InputState());
 		}

@@ -39,6 +39,15 @@ function Package-Build {
     # Asegurar hidapi.dll x64
     Copy-Item (Join-Path $root "PADPlus\x64\hidapi.dll") (Join-Path $OutFolder "hidapi.dll") -Force
 
+    # En la compilacion portable ligera omitimos instaladores offline pesados de Drivers\
+    # (se descargan actualizados desde GitHub oficial via Instalar_Dependencias.bat o el gestor integrado)
+    if ($Label -like "*Portable*") {
+        $driversStage = Join-Path $OutFolder "Drivers"
+        if (Test-Path $driversStage) {
+            Get-ChildItem $driversStage -Include *.exe, *.msi -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     $zipPath = Join-Path $distDir $ZipName
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Write-Host "[*] Empaquetando $ZipName..." -ForegroundColor Green

@@ -70,10 +70,22 @@ if ($hasNet8Desktop) {
     if ($winget) {
         winget install --id Microsoft.DotNet.DesktopRuntime.8 --exact --accept-source-agreements --accept-package-agreements
     } else {
-        Write-Host "    Descargando instalador oficial de Microsoft (.NET 8 Desktop x64)..." -ForegroundColor Cyan
-        $dotnetInstaller = Join-Path $tempDir "windowsdesktop-runtime-8-win-x64.exe"
-        Invoke-WebRequest -Uri "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe" -OutFile $dotnetInstaller -UseBasicParsing
-        Start-Process -FilePath $dotnetInstaller -ArgumentList "/install /passive /norestart" -Wait
+        Write-Host "    Consultando metadatos oficiales de Microsoft (.NET 8 Desktop x64)..." -ForegroundColor Cyan
+        try {
+            $meta = Invoke-RestMethod -Uri "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/8.0/releases.json" -Headers @{ "User-Agent" = "PADPlus-Installer/1.0" }
+            $latestDesktop = $meta.releases[0].'windowsdesktop'.files | Where-Object { $_.rid -eq "win-x64" -and $_.url -like "*.exe" } | Select-Object -First 1
+            if ($latestDesktop -and $latestDesktop.url) {
+                $dotnetInstaller = Join-Path $tempDir $latestDesktop.name
+                Write-Host "    Descargando $($latestDesktop.name)..." -ForegroundColor Cyan
+                Invoke-WebRequest -Uri $latestDesktop.url -OutFile $dotnetInstaller -UseBasicParsing
+                Start-Process -FilePath $dotnetInstaller -ArgumentList "/install /passive /norestart" -Wait
+            } else {
+                throw "No se encontro URL win-x64 en releases.json"
+            }
+        } catch {
+            Write-Warning "No se pudo descargar automaticamente .NET 8 Desktop Runtime ($($_.Exception.Message)). Abriendo pagina oficial..."
+            Start-Process "https://dotnet.microsoft.com/en-us/download/dotnet/8.0"
+        }
     }
 }
 

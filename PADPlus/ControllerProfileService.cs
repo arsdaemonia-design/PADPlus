@@ -8,6 +8,15 @@ namespace PADPlus {
     public class ControllerProfile {
         public bool? SwapAB { get; set; }
         public bool? SwapXY { get; set; }
+        public ushort? Deadzone { get; set; }
+        public ushort? Deadzone2 { get; set; }
+
+        public ControllerProfile Clone() => new() {
+            SwapAB = SwapAB,
+            SwapXY = SwapXY,
+            Deadzone = Deadzone,
+            Deadzone2 = Deadzone2
+        };
     }
 
     public static class ControllerProfileService {
@@ -61,7 +70,7 @@ namespace PADPlus {
             if (string.IsNullOrEmpty(key)) return null;
             EnsureLoaded();
             lock (SyncLock) {
-                return _profiles.TryGetValue(key, out var p) ? p : null;
+                return _profiles.TryGetValue(key, out var p) ? p.Clone() : null;
             }
         }
 
@@ -71,6 +80,13 @@ namespace PADPlus {
 
         public static void SetSwapXY(Joycon jc, bool? swapXY) {
             UpdateProfile(jc, p => p.SwapXY = swapXY);
+        }
+
+        public static void SetDeadzones(Joycon jc, ushort? dz1, ushort? dz2) {
+            UpdateProfile(jc, p => {
+                p.Deadzone = dz1;
+                p.Deadzone2 = dz2;
+            });
         }
 
         public static void ClearProfile(Joycon jc) {
@@ -94,7 +110,7 @@ namespace PADPlus {
                     _profiles[key] = profile;
                 }
                 updater(profile);
-                if (profile.SwapAB == null && profile.SwapXY == null) {
+                if (profile.SwapAB == null && profile.SwapXY == null && profile.Deadzone == null && profile.Deadzone2 == null) {
                     _profiles.Remove(key);
                 }
                 SaveUnsafe();

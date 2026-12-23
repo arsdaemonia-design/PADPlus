@@ -189,9 +189,25 @@ namespace PADPlus {
                 Process.Start(new ProcessStartInfo(targetPath) { UseShellExecute = true });
                 SetBusy(false, $"Instalador de {displayName} iniciado. Reinicia PAD+ al terminar.");
             } catch (Exception ex) {
-                SetBusy(false, $"No se pudo descargar {displayName} ({ex.Message}). Abriendo repo oficial...");
-                OpenUrl(fallbackPageUrl);
+                string localFallback = FindLocalDriverFallback(displayName);
+                if (!string.IsNullOrEmpty(localFallback)) {
+                    SetBusy(false, $"Sin conexión ({ex.Message}). Usando instalador local incluido: {Path.GetFileName(localFallback)}");
+                    Process.Start(new ProcessStartInfo(localFallback) { UseShellExecute = true });
+                } else {
+                    SetBusy(false, $"No se pudo descargar {displayName} ({ex.Message}). Abriendo repo oficial...");
+                    OpenUrl(fallbackPageUrl);
+                }
             }
+        }
+
+        private static string FindLocalDriverFallback(string displayName) {
+            string driversDir = Path.Combine(AppContext.BaseDirectory, "Drivers");
+            if (!Directory.Exists(driversDir)) return null;
+            string pattern = displayName.IndexOf("HidHide", StringComparison.OrdinalIgnoreCase) >= 0 ? "HidHide*.exe" : "ViGEmBus*x64.*";
+            foreach (var file in Directory.GetFiles(driversDir, pattern)) {
+                return file;
+            }
+            return null;
         }
 
         private void SetBusy(bool busy, string message) {
