@@ -1,6 +1,6 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,9 +8,28 @@ namespace PADPlus {
     public static class BluetoothAutoPairService {
         private const int BLUETOOTH_MAX_NAME_SIZE = 248;
         private const uint BLUETOOTH_SERVICE_ENABLE = 0x00000001;
+        private const uint ERROR_SUCCESS = 0;
 
         // Standard Human Interface Device (HID) Service Class UUID
         private static readonly Guid HidServiceGuid = new Guid("00001124-0000-1000-8000-00805f9b34fb");
+
+        private enum AUTHENTICATION_REQUIREMENTS : uint {
+            MITMProtectionNotRequired = 0x00,
+            MITMProtectionRequired = 0x01,
+            MITMProtectionNotRequiredBonding = 0x02,
+            MITMProtectionRequiredBonding = 0x03,
+            MITMProtectionNotRequiredGeneralBonding = 0x04,
+            MITMProtectionRequiredGeneralBonding = 0x05,
+            MITMProtectionNotDefined = 0xff
+        }
+
+        private enum BLUETOOTH_AUTHENTICATION_METHOD : uint {
+            LEGACY = 0x1,
+            OOB = 0x2,
+            NUMERIC_COMPARISON = 0x3,
+            PASSKEY_NOTIFICATION = 0x4,
+            PASSKEY = 0x5
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct BLUETOOTH_FIND_RADIO_PARAMS {
@@ -55,6 +74,27 @@ namespace PADPlus {
             public string szName;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS {
+            public BLUETOOTH_DEVICE_INFO deviceInfo;
+            public BLUETOOTH_AUTHENTICATION_METHOD authenticationMethod;
+            public uint ioCapability;
+            public AUTHENTICATION_REQUIREMENTS authenticationRequirements;
+            public uint numericValueOrPasskey;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BLUETOOTH_AUTHENTICATE_RESPONSE {
+            public ulong bthAddressRemote;
+            public BLUETOOTH_AUTHENTICATION_METHOD authMethod;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+            public byte[] data;
+            public byte negativeResponse;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate bool PFN_AUTHENTICATION_CALLBACK_EX(IntPtr pvParam, ref BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS pAuthCallbackParams);
+
         [DllImport("bthprops.cpl", SetLastError = true)]
         private static extern IntPtr BluetoothFindFirstRadio(ref BLUETOOTH_FIND_RADIO_PARAMS pbtfrp, out IntPtr phRadio);
 
@@ -74,10 +114,30 @@ namespace PADPlus {
         private static extern bool BluetoothFindNextDevice(IntPtr hFind, ref BLUETOOTH_DEVICE_INFO pbtdi);
 
         [DllImport("bthprops.cpl", SetLastError = true)]
-        private static extern uint BluetoothRemoveDevice(ref ulong pAddress);
+        private static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
 
         [DllImport("bthprops.cpl", SetLastError = true)]
-        private static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
+        private static extern uint BluetoothRegisterForAuthenticationEx(
+            ref BLUETOOTH_DEVICE_INFO pbtdiln,
+            out IntPtr phRegHandleOut,
+            PFN_AUTHENTICATION_CALLBACK_EX pfnCallbackIn,
+            IntPtr pvParam);
+
+        [DllImport("bthprops.cpl", SetLastError = true)]
+        private static extern bool BluetoothUnregisterAuthentication(IntPtr hRegHandle);
+
+        [DllImport("bthprops.cpl", SetLastError = true)]
+        private static extern uint BluetoothAuthenticateDeviceEx(
+            IntPtr hwndParentIn,
+            IntPtr hRadioIn,
+            ref BLUETOOTH_DEVICE_INFO pbtdiInout,
+            IntPtr pbtOobData,
+            AUTHENTICATION_REQUIREMENTS authenticationRequirement);
+
+        [DllImport("bthprops.cpl", SetLastError = true)]
+        private static extern uint BluetoothSendAuthenticationResponseEx(
+            IntPtr hRadioIn,
+            ref BLUETOOTH_AUTHENTICATE_RESPONSE pauthResponse);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr handle);
@@ -88,6 +148,12 @@ namespace PADPlus {
         private static bool _isRunning = false;
 
         public static bool IsRunning => _isRunning;
+
+        public static void OpenWindowsBluetoothSettings() {
+            try {
+                Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true });
+            } catch { }
+        }
 
         public static void StartAutoPairing() {
             if (_isRunning) return;
@@ -103,7 +169,7 @@ namespace PADPlus {
         }
 
         private static async Task ScanLoop(CancellationToken token) {
-            OnLog?.Invoke("[Auto-Pair] Monitor Bluetooth iniciado.");
+            OnLog?.Invoke("[Auto-Pair] Monitor Bluetooth SSP iniciado (Switch 1 / Switch 2 / Pro / GameCube).");
             while (!token.IsCancellationRequested) {
                 try {
                     ScanAndPairOnce();
@@ -168,13 +234,20 @@ namespace PADPlus {
             try {
                 do {
                     if (IsSwitchController(deviceInfo.szName)) {
-                        OnLog?.Invoke($"[Auto-Pair] Mando Switch detectado: {deviceInfo.szName}");
+                        OnLog?.Invoke($"[Auto-Pair] Mando detectado: {deviceInfo.szName} (Emparejado: {(deviceInfo.fAuthenticated ? "Sí" : "No")})");
 
-                        // Si está atascado o no conectado pero visible en modo sync, forzamos habilitación del servicio HID
+                        if (!deviceInfo.fAuthenticated) {
+                            bool authOk = TryModernSspPair(hRadio, ref deviceInfo);
+                            if (authOk) {
+                                OnLog?.Invoke($"[Auto-Pair] Emparejamiento SSP completado para {deviceInfo.szName}.");
+                            }
+                        }
+
+                        // Activar servicio HID para que Windows exponga el mando inmediatamente
                         Guid guid = HidServiceGuid;
                         uint res = BluetoothSetServiceState(hRadio, ref deviceInfo, ref guid, BLUETOOTH_SERVICE_ENABLE);
-                        if (res == 0) {
-                            OnLog?.Invoke($"[Auto-Pair] Servicio HID activado con éxito para {deviceInfo.szName}");
+                        if (res == ERROR_SUCCESS) {
+                            OnLog?.Invoke($"[Auto-Pair] Servicio HID activado con éxito para {deviceInfo.szName}.");
                             count++;
                         }
                     }
@@ -184,6 +257,49 @@ namespace PADPlus {
             }
 
             return count;
+        }
+
+        private static bool TryModernSspPair(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO deviceInfo) {
+            IntPtr hReg = IntPtr.Zero;
+            // Keep delegate alive for the full duration of BluetoothAuthenticateDeviceEx
+            PFN_AUTHENTICATION_CALLBACK_EX callback = (IntPtr pvParam, ref BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS authParams) => {
+                var response = new BLUETOOTH_AUTHENTICATE_RESPONSE {
+                    bthAddressRemote = authParams.deviceInfo.Address,
+                    authMethod = authParams.authenticationMethod,
+                    data = new byte[32],
+                    negativeResponse = 0
+                };
+                if (authParams.authenticationMethod == BLUETOOTH_AUTHENTICATION_METHOD.NUMERIC_COMPARISON ||
+                    authParams.authenticationMethod == BLUETOOTH_AUTHENTICATION_METHOD.PASSKEY) {
+                    byte[] numBytes = BitConverter.GetBytes(authParams.numericValueOrPasskey);
+                    Array.Copy(numBytes, 0, response.data, 0, numBytes.Length);
+                }
+                uint sendRes = BluetoothSendAuthenticationResponseEx(hRadio, ref response);
+                return sendRes == ERROR_SUCCESS;
+            };
+
+            try {
+                uint regRes = BluetoothRegisterForAuthenticationEx(ref deviceInfo, out hReg, callback, IntPtr.Zero);
+                if (regRes != ERROR_SUCCESS) {
+                    return false;
+                }
+
+                uint authRes = BluetoothAuthenticateDeviceEx(
+                    IntPtr.Zero,
+                    hRadio,
+                    ref deviceInfo,
+                    IntPtr.Zero,
+                    AUTHENTICATION_REQUIREMENTS.MITMProtectionNotRequired);
+
+                GC.KeepAlive(callback);
+                return authRes == ERROR_SUCCESS;
+            } catch {
+                return false;
+            } finally {
+                if (hReg != IntPtr.Zero) {
+                    try { BluetoothUnregisterAuthentication(hReg); } catch { }
+                }
+            }
         }
 
         private static bool IsSwitchController(string name) {
@@ -198,4 +314,3 @@ namespace PADPlus {
         }
     }
 }
-

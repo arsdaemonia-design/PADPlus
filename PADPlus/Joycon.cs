@@ -362,8 +362,40 @@ namespace PADPlus {
             this.activeData = form.activeCaliData(serial_number);
         }
 
+        private int? _lastDisplayedPlayer;
+
+        public int? XInputPlayerNumber {
+            get {
+                int? idx = out_xbox?.UserIndex ?? (other != null && other != this ? other.out_xbox?.UserIndex : null);
+                return idx.HasValue ? idx.Value + 1 : null;
+            }
+        }
+
+        public bool EffectiveSwapAB => swapAB;
+        public bool EffectiveSwapXY => swapXY;
+
+        public void RefreshSlotVisual() {
+            BatteryChanged();
+            if (other != null && other != this) {
+                other.BatteryChanged();
+            }
+        }
+
+        public void ApplyControllerProfile() {
+            try {
+                bool globalAB = Boolean.Parse(ConfigurationManager.AppSettings["SwapAB"]);
+                bool globalXY = Boolean.Parse(ConfigurationManager.AppSettings["SwapXY"]);
+                var profile = ControllerProfileService.GetProfile(this);
+                swapAB = profile?.SwapAB ?? globalAB;
+                swapXY = profile?.SwapXY ?? globalXY;
+            } catch { }
+        }
+
         public void ReceiveRumble(Xbox360FeedbackReceivedEventArgs e) {
             DebugPrint("Rumble data Recived: XInput", DebugType.RUMBLE);
+            if (XInputPlayerNumber != _lastDisplayedPlayer) {
+                RefreshSlotVisual();
+            }
             SetRumble(lowFreq, highFreq, (float)Math.Max(e.LargeMotor, e.SmallMotor) / (float)255);
 
             if (other != null && other != this)
@@ -563,9 +595,13 @@ namespace PADPlus {
                 _ => Color.FromArgb(95, 105, 120)
             };
 
+            int? playerNum = XInputPlayerNumber;
+            _lastDisplayedPlayer = playerNum;
+            string playerPrefix = playerNum.HasValue ? $"P{playerNum.Value} • " : "";
+
             string statusText = battery < 0
-                ? $"{(isUSB ? "USB" : "BT")} • Batería --"
-                : $"{(isUSB ? "USB" : "BT")} • {batPct}%";
+                ? $"{playerPrefix}{(isUSB ? "USB" : "BT")}"
+                : $"{playerPrefix}{(isUSB ? "USB" : "BT")} • {batPct}%";
 
             try {
                 form.BeginInvoke(new Action(() => {
@@ -2069,8 +2105,7 @@ namespace PADPlus {
 
         public void ReloadSettings() {
             try {
-                swapAB = Boolean.Parse(ConfigurationManager.AppSettings["SwapAB"]);
-                swapXY = Boolean.Parse(ConfigurationManager.AppSettings["SwapXY"]);
+                ApplyControllerProfile();
                 toRumble = Boolean.Parse(ConfigurationManager.AppSettings["EnableRumble"]);
                 lowFreq = Int32.Parse(ConfigurationManager.AppSettings["LowFreqRumble"]);
                 highFreq = Int32.Parse(ConfigurationManager.AppSettings["HighFreqRumble"]);

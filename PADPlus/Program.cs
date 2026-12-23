@@ -400,13 +400,16 @@ namespace PADPlus {
                             if (attachResult != 0 || jc.state < Joycon.state_.ATTACHED)
                                 throw new InvalidOperationException("The HID controller did not attach successfully.");
 
-                            if (jc.out_xbox != null)
+                            if (jc.out_xbox != null) {
                                 jc.out_xbox.Connect();
+                            }
                             if (jc.out_ds4 != null)
                                 jc.out_ds4.Connect();
 
+                            jc.ApplyControllerProfile();
                             jc.SetHomeLight(on);
                             jc.Begin();
+                            jc.RefreshSlotVisual();
                             if (form.allowCalibration)
                                 jc.getActiveData();
                         } catch (Exception e) {
@@ -476,6 +479,7 @@ namespace PADPlus {
                                 }
                             }
 
+                            primary.RefreshSlotVisual();
                             form.AppendTextBox("Joy-Con (L + R) unidos automáticamente como mando completo.\r\n");
                         }
                     }

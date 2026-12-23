@@ -140,6 +140,7 @@ namespace PADPlus {
 
             PopulateSettingsTable();
             InitializeMappingView();
+            InitializeSlotProfileMenu();
         }
 
         public static void UpdateMapButtonLabel(SplitButton c) {
@@ -463,6 +464,101 @@ namespace PADPlus {
             mapTable.ResumeLayout();
         }
 
+        private ToolStripSeparator menuSepProfile;
+        private ToolStripMenuItem menuItemProfileSwapAB;
+        private ToolStripMenuItem menuItemProfileSwapXY;
+        private ToolStripMenuItem menuItemProfileReset;
+
+        private void InitializeSlotProfileMenu() {
+            menuSepProfile = new ToolStripSeparator();
+            menuItemProfileSwapAB = new ToolStripMenuItem("Invertir A ↔ B (solo este mando)") { CheckOnClick = false };
+            menuItemProfileSwapXY = new ToolStripMenuItem("Invertir X ↔ Y (solo este mando)") { CheckOnClick = false };
+            menuItemProfileReset = new ToolStripMenuItem("Restablecer perfil al ajuste global");
+
+            menuItemProfileSwapAB.Click += (_, _) => {
+                if (contextMenuSlot.SourceControl is Button slotBtn && slotBtn.Tag is Joycon jc) {
+                    bool newVal = !jc.EffectiveSwapAB;
+                    ControllerProfileService.SetSwapAB(jc, newVal);
+                    jc.ApplyControllerProfile();
+                    if (jc.other != null && jc.other != jc) {
+                        ControllerProfileService.SetSwapAB(jc.other, newVal);
+                        jc.other.ApplyControllerProfile();
+                    }
+                    AppendTextBox($"Perfil de mando actualizado: Invertir A ↔ B = {(newVal ? "Sí" : "No")}.\r\n");
+                }
+            };
+
+            menuItemProfileSwapXY.Click += (_, _) => {
+                if (contextMenuSlot.SourceControl is Button slotBtn && slotBtn.Tag is Joycon jc) {
+                    bool newVal = !jc.EffectiveSwapXY;
+                    ControllerProfileService.SetSwapXY(jc, newVal);
+                    jc.ApplyControllerProfile();
+                    if (jc.other != null && jc.other != jc) {
+                        ControllerProfileService.SetSwapXY(jc.other, newVal);
+                        jc.other.ApplyControllerProfile();
+                    }
+                    AppendTextBox($"Perfil de mando actualizado: Invertir X ↔ Y = {(newVal ? "Sí" : "No")}.\r\n");
+                }
+            };
+
+            menuItemProfileReset.Click += (_, _) => {
+                if (contextMenuSlot.SourceControl is Button slotBtn && slotBtn.Tag is Joycon jc) {
+                    ControllerProfileService.ClearProfile(jc);
+                    jc.ApplyControllerProfile();
+                    if (jc.other != null && jc.other != jc) {
+                        ControllerProfileService.ClearProfile(jc.other);
+                        jc.other.ApplyControllerProfile();
+                    }
+                    AppendTextBox("Perfil de mando restablecido a la configuración global.\r\n");
+                }
+            };
+
+            contextMenuSlot.Items.AddRange(new ToolStripItem[] {
+                menuSepProfile,
+                menuItemProfileSwapAB,
+                menuItemProfileSwapXY,
+                menuItemProfileReset
+            });
+
+            contextMenuSlot.Opening += (_, _) => {
+                if (contextMenuSlot.SourceControl is Button slotBtn && slotBtn.Tag is Joycon jc) {
+                    var profile = ControllerProfileService.GetProfile(jc);
+                    bool hasCustom = profile != null && (profile.SwapAB.HasValue || profile.SwapXY.HasValue);
+                    menuItemProfileSwapAB.Checked = jc.EffectiveSwapAB;
+                    menuItemProfileSwapXY.Checked = jc.EffectiveSwapXY;
+                    menuItemProfileReset.Enabled = hasCustom;
+                    menuSepProfile.Visible = true;
+                    menuItemProfileSwapAB.Visible = true;
+                    menuItemProfileSwapXY.Visible = true;
+                    menuItemProfileReset.Visible = true;
+                } else {
+                    menuSepProfile.Visible = false;
+                    menuItemProfileSwapAB.Visible = false;
+                    menuItemProfileSwapXY.Visible = false;
+                    menuItemProfileReset.Visible = false;
+                }
+            };
+        }
+
+        private void OpenDependencyManager() {
+            using var dlg = new DependencyManagerForm();
+            dlg.ShowDialog(this);
+        }
+
+        private void CheckConflictingApps() {
+            string[] conflictApps = new[] { "HandheldCompanion", "DS4Windows", "DualSenseX", "DSX", "reWASD" };
+            foreach (var app in conflictApps) {
+                try {
+                    var procs = Process.GetProcessesByName(app);
+                    bool running = procs.Length > 0;
+                    foreach (var p in procs) p.Dispose();
+                    if (running) {
+                        AppendTextBox($"[Aviso] Detectado {app} en ejecución: puede ocupar el Jugador 1 (P1) en XInput. En modo TV/Dock, desactiva su mando virtual si necesitas los 4 slots.\r\n");
+                    }
+                } catch { }
+            }
+        }
+
         private void menuItemJoinSplit_Click(object sender, EventArgs e) {
             if (contextMenuSlot.SourceControl is Button slotBtn) {
                 conBtnClick(slotBtn, EventArgs.Empty);
@@ -620,7 +716,7 @@ namespace PADPlus {
                 lblStatusViGEm.Text = "● ViGEm: Activo";
                 lblStatusViGEm.ForeColor = Color.FromArgb(70, 210, 100);
             } else {
-                lblStatusViGEm.Text = "● ViGEm: No instalado";
+                lblStatusViGEm.Text = "● ViGEm: Instalar";
                 lblStatusViGEm.ForeColor = Color.FromArgb(240, 80, 80);
             }
 
@@ -628,16 +724,27 @@ namespace PADPlus {
                 lblStatusHidHide.Text = "● HidHide: Activo";
                 lblStatusHidHide.ForeColor = Color.FromArgb(70, 210, 100);
             } else {
-                lblStatusHidHide.Text = "● HidHide: N/A";
-                lblStatusHidHide.ForeColor = Color.FromArgb(140, 145, 155);
+                lblStatusHidHide.Text = "● HidHide: Instalar";
+                lblStatusHidHide.ForeColor = Color.FromArgb(255, 193, 7);
             }
+
+            lblStatusViGEm.Cursor = Cursors.Hand;
+            lblStatusHidHide.Cursor = Cursors.Hand;
+            lblStatusBT.Cursor = Cursors.Hand;
+            btnTip.SetToolTip(lblStatusViGEm, "Clic para abrir el Gestor de Dependencias (ViGEmBus / HidHide / .NET 8)");
+            btnTip.SetToolTip(lblStatusHidHide, "Clic para abrir el Gestor de Dependencias (ViGEmBus / HidHide / .NET 8)");
+            btnTip.SetToolTip(lblStatusBT, "Clic para abrir Configuración de Bluetooth de Windows");
+            lblStatusViGEm.Click += (_, _) => OpenDependencyManager();
+            lblStatusHidHide.Click += (_, _) => OpenDependencyManager();
+            lblStatusBT.Click += (_, _) => BluetoothAutoPairService.OpenWindowsBluetoothSettings();
 
             lblStatusBT.Text = "● BT: Listo";
             lblStatusBT.ForeColor = Color.FromArgb(70, 160, 240);
 
             AppendTextBox("=== PAD+ v1.0 — Switch Controller Bridge (@Skasorpg) ===\r\n");
-            AppendTextBox($"ViGEmBus: {(Program.emClient != null ? "Activo (Emulación Xbox 360 OK)" : "No detectado (Instalar ViGEmBus)")}\r\n");
-            AppendTextBox($"HidHide: {(HidHideService.IsInstalled ? "Instalado (Anti-Doble Input OK)" : "No instalado (Opcional)")}\r\n");
+            AppendTextBox($"ViGEmBus: {(Program.emClient != null ? "Activo (Emulación Xbox 360 OK)" : "No detectado — Haz clic en '● ViGEm: Instalar' arriba")}\r\n");
+            AppendTextBox($"HidHide: {(HidHideService.IsInstalled ? "Instalado (Anti-Doble Input OK)" : "No instalado (Opcional — clic en '● HidHide: Instalar')")}\r\n");
+            CheckConflictingApps();
             AppendTextBox("Listo para conectar mandos Switch (USB / Bluetooth).\r\n");
 
             if (Program.StartMinimizedArg || Config.IntValue("StartInTray") == 1) {
@@ -976,22 +1083,27 @@ namespace PADPlus {
                         }
                     }
 
-                    if (succ)
+                    if (succ) {
                         foreach (Button b in con)
                             if (b.Tag == v)
                                 b.BackgroundImage = ControllerIconHelper.GetIcon(v.isLeft ? "jc_left" : "jc_right");
+                        v.RefreshSlotVisual();
+                    }
                 } else if (v.other != null && !v.isPro) { // needs disconnecting from other joycon
+                    var oldOther = v.other;
                     ReenableViGEm(v);
-                    ReenableViGEm(v.other);
+                    ReenableViGEm(oldOther);
 
                     button.BackgroundImage = ControllerIconHelper.GetIcon(v.isLeft ? "jc_left_s" : "jc_right_s");
 
                     foreach (Button b in con)
-                        if (b.Tag == v.other)
-                            b.BackgroundImage = ControllerIconHelper.GetIcon(v.other.isLeft ? "jc_left_s" : "jc_right_s");
+                        if (b.Tag == oldOther)
+                            b.BackgroundImage = ControllerIconHelper.GetIcon(oldOther.isLeft ? "jc_left_s" : "jc_right_s");
 
-                    v.other.other = null;
+                    oldOther.other = null;
                     v.other = null;
+                    v.RefreshSlotVisual();
+                    oldOther.RefreshSlotVisual();
                 }
             }
         }

@@ -269,3 +269,7 @@ __pycache__/
 desktop.ini
 
 
+
+# PAD+ release packages & local controller profiles
+dist/
+profiles.json
