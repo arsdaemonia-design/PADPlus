@@ -15,7 +15,15 @@ namespace PADPlus {
 
         private static string _cliPath = null;
         private static readonly HashSet<string> _hiddenDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly string[] CompanionHidHideApps = new string[] {
+            "HandheldCompanion",
+            "DS4Windows",
+            "DualSenseX",
+            "DSX",
+            "JoyShockMapper"
+        };
         private static bool _unhideCompleted;
+        private static bool _wasCloakAlreadyOn;
 
         public static bool IsInstalled {
             get {
@@ -40,12 +48,19 @@ namespace PADPlus {
 
             try {
                 _unhideCompleted = false;
+                string cloakState = RunCli("--cloak-state", captureOutput: true);
+                _wasCloakAlreadyOn = cloakState != null && cloakState.IndexOf("--cloak-on", StringComparison.OrdinalIgnoreCase) >= 0;
+
                 // Registrar PAD+.exe en la lista blanca de HidHide
                 string currentExe = Process.GetCurrentProcess().MainModule?.FileName;
                 if (!string.IsNullOrEmpty(currentExe)) {
                     RunCli($"--app-reg \"{currentExe}\"");
-                    RunCli("--cloak-on");
-                    OnLog?.Invoke("[HidHide] PAD+ registrado en lista blanca y cloaking activado.");
+                    if (!_wasCloakAlreadyOn) {
+                        RunCli("--cloak-on");
+                    }
+                    OnLog?.Invoke(_wasCloakAlreadyOn
+                        ? "[HidHide] PAD+ registrado en lista blanca (cloaking ya estaba activo por otra app)."
+                        : "[HidHide] PAD+ registrado en lista blanca y cloaking activado.");
                 }
             } catch (Exception ex) {
                 OnLog?.Invoke($"[HidHide] Error al inicializar: {ex.Message}");
@@ -93,9 +108,15 @@ namespace PADPlus {
                     RunCli($"--dev-unhide \"{devInstance}\"");
                 }
                 _hiddenDevices.Clear();
-                RunCli("--cloak-off");
+
+                bool keepCloakActive = _wasCloakAlreadyOn || IsOtherHidHideAppRunning();
+                if (!keepCloakActive) {
+                    RunCli("--cloak-off");
+                    OnLog?.Invoke("[HidHide] Mandos desocultados y cloaking desactivado.");
+                } else {
+                    OnLog?.Invoke("[HidHide] Mandos de PAD+ restaurados. Cloaking mantenido activo para convivir con otras apps (ej. Handheld Companion).");
+                }
                 _unhideCompleted = true;
-                OnLog?.Invoke("[HidHide] Mandos desocultados y cloaking desactivado.");
             } catch (Exception ex) {
                 OnLog?.Invoke($"[HidHide] Error al desocultar dispositivos: {ex.Message}");
             }
@@ -111,21 +132,43 @@ namespace PADPlus {
             return p.Replace('#', '\\').ToUpperInvariant();
         }
 
-        private static string RunCli(string args) {
+        private static bool IsOtherHidHideAppRunning() {
+            try {
+                foreach (var appName in CompanionHidHideApps) {
+                    var procs = Process.GetProcessesByName(appName);
+                    bool found = procs.Length > 0;
+                    foreach (var proc in procs) proc.Dispose();
+                    if (found) return true;
+                }
+            } catch { }
+            return false;
+        }
+
+        private static string RunCli(string args, bool captureOutput = false) {
             if (!IsInstalled) return null;
 
             try {
+                var output = captureOutput ? new System.Text.StringBuilder() : null;
                 using var p = new Process {
                     StartInfo = new ProcessStartInfo {
                         FileName = _cliPath,
                         Arguments = args,
                         CreateNoWindow = true,
-                        UseShellExecute = false
+                        UseShellExecute = false,
+                        RedirectStandardOutput = captureOutput
                     }
                 };
+                if (captureOutput) {
+                    p.OutputDataReceived += (_, e) => {
+                        if (e.Data != null) output.AppendLine(e.Data);
+                    };
+                }
                 p.Start();
+                if (captureOutput) {
+                    p.BeginOutputReadLine();
+                }
                 // HidHideCLI can stall while the driver/service is shutting down. Do not
-                // read redirected pipes before waiting: ReadToEnd can block indefinitely.
+                // read redirected pipes synchronously before waiting: ReadToEnd can block indefinitely.
                 if (!p.WaitForExit(3000)) {
                     try {
                         p.Kill(entireProcessTree: true);
@@ -135,7 +178,7 @@ namespace PADPlus {
                     return null;
                 }
 
-                return p.ExitCode == 0 ? string.Empty : null;
+                return p.ExitCode == 0 ? (captureOutput ? output.ToString() : string.Empty) : null;
             } catch {
                 return null;
             }

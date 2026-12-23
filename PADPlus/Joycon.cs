@@ -258,6 +258,8 @@ namespace PADPlus {
         // For UdpServer
         public int PadId = 0;
         public int battery = -1;
+        private int _batteryCandidate = -1;
+        private int _batteryCandidateCount = 0;
         public int model = 2;
         public int constate = 2;
         public int connection = 3;
@@ -548,7 +550,8 @@ namespace PADPlus {
                 3 => 75,
                 2 => 50,
                 1 => 25,
-                _ => 10
+                0 => 10,
+                _ => -1
             };
 
             Color borderColor = battery switch {
@@ -556,10 +559,13 @@ namespace PADPlus {
                 3 => ColorTranslator.FromHtml("#69F0AE"),
                 2 => ColorTranslator.FromHtml("#FFD740"),
                 1 => ColorTranslator.FromHtml("#FF9100"),
-                _ => ColorTranslator.FromHtml("#FF5252")
+                0 => ColorTranslator.FromHtml("#FF5252"),
+                _ => Color.FromArgb(95, 105, 120)
             };
 
-            string statusText = $"{(isUSB ? "USB" : "BT")} • {batPct}%";
+            string statusText = battery < 0
+                ? $"{(isUSB ? "USB" : "BT")} • Batería --"
+                : $"{(isUSB ? "USB" : "BT")} • {batPct}%";
 
             try {
                 form.BeginInvoke(new Action(() => {
@@ -575,13 +581,46 @@ namespace PADPlus {
                 }));
             } catch { }
 
-            if (battery <= 1) {
+            if (battery >= 0 && battery <= 1) {
                 try {
                     form.notifyIcon.Visible = true;
                     form.notifyIcon.BalloonTipText = String.Format("Controller {0} ({1}) - low battery notification!", PadId, isPro ? "Pro Controller" : (isSnes ? "SNES Controller" : (is64 ? "N64 Controller" : (isLeft ? "Joycon Left" : "Joycon Right"))));
                     form.notifyIcon.ShowBalloonTip(0);
                 } catch { }
             }
+        }
+
+        private void UpdateBatteryFromReport(byte reportId, byte batteryByte) {
+            // 0x30 is the confirmed Switch 1 full-input report carrying this field.
+            // Switch 2 report 0x09 is left unknown until its battery-field layout is verified on hardware.
+            if (reportId != 0x30)
+                return;
+
+            int candidate = (batteryByte >> 4) / 2;
+            if (candidate < 0 || candidate > 4)
+                return;
+
+            if (candidate == battery) {
+                _batteryCandidate = -1;
+                _batteryCandidateCount = 0;
+                return;
+            }
+
+            if (_batteryCandidate == candidate)
+                _batteryCandidateCount++;
+            else {
+                _batteryCandidate = candidate;
+                _batteryCandidateCount = 1;
+            }
+
+            int requiredReports = candidate == 0 ? 20 : 3;
+            if (_batteryCandidateCount < requiredReports)
+                return;
+
+            battery = candidate;
+            _batteryCandidate = -1;
+            _batteryCandidateCount = 0;
+            BatteryChanged();
         }
 
         public void SetFilterCoeff(float a) {
@@ -670,10 +709,7 @@ namespace PADPlus {
                         // process buttons here to have them affect DS4
                         DoThingsWithButtons();
 
-                        int newbat = battery;
-                        battery = (raw_buf[2] >> 4) / 2;
-                        if (newbat != battery)
-                            BatteryChanged();
+                        UpdateBatteryFromReport(reportId, raw_buf[2]);
                     }
                     Timestamp += 5000; // 5ms difference
 
@@ -1451,6 +1487,26 @@ namespace PADPlus {
             return response;
         }
 
+        private static bool IsValidStickCalibration(ushort[] calibration) {
+            if (calibration == null || calibration.Length < 6)
+                return false;
+
+            // Two travel values and one center are stored for each axis.
+            // Reject incomplete/out-of-range SPI values before CenterSticks uses them.
+            for (int i = 0; i < 6; i++) {
+                if (calibration[i] == 0 || calibration[i] >= 0x0FFF)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static void ApplyFallbackStickCalibration(ushort[] calibration, out ushort deadzoneValue) {
+            ushort[] fallback = { 0x780, 0x780, 0x780, 0x830, 0x780, 0x780 };
+            Array.Copy(fallback, calibration, fallback.Length);
+            deadzoneValue = 200;
+        }
+
         private void dump_calibration_data() {
             if (isSwitch2) {
                 stick_cal[0] = 0x800; stick_cal[1] = 0x800; stick_cal[2] = 0x800;
@@ -1500,11 +1556,12 @@ namespace PADPlus {
             stick_cal[isLeft ? 5 : 1] = (UInt16)((buf_[8] << 4) | (buf_[7] >> 4));  // Y Axis Min below center
 
             PrintArray(stick_cal, len: 6, start: 0, format: "Stick calibration data: {0:S}");
-            if (stick_cal[0] <= 0 || stick_cal[1] <= 0 || stick_cal[4] <= 0 || stick_cal[5] <= 0 || stick_cal[0] >= 0xFFF) {
+            if (!IsValidStickCalibration(stick_cal)) {
                 form.AppendTextBox("Warning: SPI stick calibration invalid, applying safe fallback.\r\n");
-                stick_cal = new ushort[] { 0x780, 0x780, 0x780, 0x830, 0x780, 0x780 };
-                deadzone = 200;
-            } else if (isPro) {
+                ApplyFallbackStickCalibration(stick_cal, out deadzone);
+            }
+
+            if (isPro) {
                 buf_ = ReadSPI(0x80, (!isLeft ? (byte)0x12 : (byte)0x1d), 9); // get user calibration data if possible
                 found = false;
                 for (int i = 0; i < 9; ++i) {
@@ -1530,10 +1587,9 @@ namespace PADPlus {
                 buf_ = ReadSPI(0x60, (!isLeft ? (byte)0x86 : (byte)0x98), 16);
                 deadzone2 = (UInt16)((buf_[4] << 8) & 0xF00 | buf_[3]);
 
-                if (stick2_cal[0] <= 0 || stick2_cal[1] <= 0 || stick2_cal[4] <= 0 || stick2_cal[5] <= 0 || stick2_cal[0] >= 0xFFF) {
+                if (!IsValidStickCalibration(stick2_cal)) {
                     form.AppendTextBox("Warning: SPI stick2 calibration invalid, applying safe fallback.\r\n");
-                    stick2_cal = new ushort[] { 0x780, 0x780, 0x780, 0x830, 0x780, 0x780 };
-                    deadzone2 = 200;
+                    ApplyFallbackStickCalibration(stick2_cal, out deadzone2);
                 }
             }
 

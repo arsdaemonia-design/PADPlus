@@ -214,7 +214,9 @@ namespace PADPlus {
             { "PowerOffInactivity", ("Apagar por Inactividad (min)", "Minutos de inactividad sin presionar ningún botón antes de apagar los mandos automáticamente (-1 para desactivar).") },
             { "HomeLongPowerOff", ("Mantener HOME para Apagar", "Permite apagar el mando manteniendo presionado el botón HOME (o Capture) durante 2 segundos.") },
             { "ChangeOrientationDoubleClick", ("Doble Clic Stick Girar Joy-Con", "Permite presionar dos veces el stick analógico (L3/R3) para alternar entre posición horizontal y vertical en un Joy-Con individual.") },
+            { "AutoJoinJoycons", ("Auto-Unir Joy-Cons (Modo TV)", "Combina automáticamente un Joy-Con Izquierdo y uno Derecho libres al conectarse para formar un mando completo sin usar ratón.") },
             { "DoNotRejoinJoycons", ("No Reunir Joy-Cons", "Evita que dos Joy-Cons que fueron separados manualmente se vuelvan a combinar de forma automática al reconectarse.") },
+            { "StartWithWindows", ("Iniciar con Windows (Bandeja)", "Arranca PAD+ automáticamente al iniciar sesión en Windows, minimizado en la bandeja del sistema (ideal para Steam Deck en Dock / TV).") },
             { "DebugType", ("Nivel de Registro (Debug)", "Define qué tipo de información de diagnóstico se imprime en la consola de la aplicación (0 = ninguno, 1 = todo, etc.).") }
         };
 
@@ -638,10 +640,14 @@ namespace PADPlus {
             AppendTextBox($"HidHide: {(HidHideService.IsInstalled ? "Instalado (Anti-Doble Input OK)" : "No instalado (Opcional)")}\r\n");
             AppendTextBox("Listo para conectar mandos Switch (USB / Bluetooth).\r\n");
 
-            if (Config.IntValue("StartInTray") == 1) {
+            if (Program.StartMinimizedArg || Config.IntValue("StartInTray") == 1) {
                 HideToTray();
             } else {
                 ShowFromTray();
+            }
+
+            if (string.Equals(ConfigurationManager.AppSettings["StartWithWindows"], "true", StringComparison.OrdinalIgnoreCase)) {
+                ApplyStartWithWindows(true, logResult: false);
             }
 
             Init3rdPartyTab();
@@ -1004,10 +1010,34 @@ namespace PADPlus {
         }
 
         private void ReloadAllControllers() {
+            doNotRejoin = string.Equals(ConfigurationManager.AppSettings["DoNotRejoinJoycons"], "true", StringComparison.OrdinalIgnoreCase);
             if (Program.mgr?.j != null) {
                 foreach (Joycon jc in Program.mgr.j) {
                     jc.ReloadSettings();
                 }
+            }
+        }
+
+        private void ApplyStartWithWindows(bool enable, bool logResult = true) {
+            const string runKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+            const string valueName = "PADPlus";
+            try {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKeyPath, writable: true);
+                if (key == null) return;
+                if (enable) {
+                    string exePath = Process.GetCurrentProcess().MainModule?.FileName;
+                    if (!string.IsNullOrEmpty(exePath)) {
+                        key.SetValue(valueName, $"\"{exePath}\" --minimized");
+                        if (logResult) AppendTextBox("Inicio automático con Windows activado (arrancará en bandeja).\r\n");
+                    }
+                } else {
+                    if (key.GetValue(valueName) != null) {
+                        key.DeleteValue(valueName, false);
+                    }
+                    if (logResult) AppendTextBox("Inicio automático con Windows desactivado.\r\n");
+                }
+            } catch (Exception ex) {
+                if (logResult) AppendTextBox("No se pudo actualizar el inicio con Windows: " + ex.Message + "\r\n");
             }
         }
 
@@ -1044,6 +1074,9 @@ namespace PADPlus {
             try {
                 configFile.Save(ConfigurationSaveMode.Modified);
                 ConfigurationManager.RefreshSection("appSettings");
+                if (settings["StartWithWindows"] != null) {
+                    ApplyStartWithWindows(string.Equals(settings["StartWithWindows"].Value, "true", StringComparison.OrdinalIgnoreCase));
+                }
                 ReloadAllControllers();
                 AppendTextBox("Ajustes guardados y aplicados correctamente (Hot-Reload OK).\r\n");
             } catch (Exception ex) {
@@ -1143,6 +1176,9 @@ namespace PADPlus {
                         chkMapSwapXY.CheckedChanged -= chkMapSwapXY_CheckedChanged;
                         chkMapSwapXY.Checked = cb.Checked;
                         chkMapSwapXY.CheckedChanged += chkMapSwapXY_CheckedChanged;
+                    }
+                    if (keyCtl.Equals("StartWithWindows", StringComparison.OrdinalIgnoreCase)) {
+                        ApplyStartWithWindows(cb.Checked);
                     }
                 } else if (valCtl is ComboBox cmb) {
                     if (keyCtl.Equals("GyroToJoyOrMouse", StringComparison.OrdinalIgnoreCase)) {

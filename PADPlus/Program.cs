@@ -67,10 +67,18 @@ namespace PADPlus {
             controllerCheck.Start();
         }
 
-        bool ControllerAlreadyAdded(string path) {
-            foreach (Joycon v in j)
-                if (v.path == path)
+        bool ControllerAlreadyAdded(string path, string serial = null) {
+            bool hasStableSerial = !string.IsNullOrWhiteSpace(serial) &&
+                                   !string.Equals(serial, "000000000001", StringComparison.OrdinalIgnoreCase);
+
+            foreach (Joycon v in j) {
+                if (!string.IsNullOrEmpty(path) && string.Equals(v.path, path, StringComparison.OrdinalIgnoreCase))
                     return true;
+                if (hasStableSerial && !string.IsNullOrWhiteSpace(v.serial_number) &&
+                    !string.Equals(v.serial_number, "000000000001", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(v.serial_number, serial, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
             return false;
         }
 
@@ -223,7 +231,7 @@ namespace PADPlus {
                         continue;
                     }
 
-                    if (validController && !ControllerAlreadyAdded(enumerate.path)) {
+                    if (validController && !ControllerAlreadyAdded(enumerate.path, serial)) {
                         IntPtr handle = HIDapi.hid_open_path(enumerate.path);
                         if (handle == IntPtr.Zero) {
                             ptr = enumerate.next;
@@ -381,72 +389,94 @@ namespace PADPlus {
                     ptr = enumerate.next;
                 }
 
-                if (foundNew) { // attempt to auto join-up joycons on connection
-                    Joycon temp = null;
-                    foreach (Joycon v in j) {
-                        // Do not attach two controllers if they are either:
-                        // - Not a Joycon
-                        // - Already attached to another Joycon (that isn't itself)
-                        if (v.isPro || (v.other != null && v.other != v)) {
-                            continue;
-                        }
-
-                        // Otherwise, iterate through and find the Joycon with the lowest
-                        // id that has not been attached already (Does not include self)
-                        if (temp == null)
-                            temp = v;
-                        else if (temp.isLeft != v.isLeft && v.other == null) {
-                            temp.other = v;
-                            v.other = temp;
-
-                            // Preserve Player 1 slot: keep temp.out_xbox alive and disconnect secondary Joy-Con's virtual pad
-                            if (v.out_xbox != null) {
-                                try {
-                                    v.out_xbox.Disconnect();
-                                } catch { }
-                                v.out_xbox = null;
-                            }
-                            if (v.out_ds4 != null) {
-                                try {
-                                    v.out_ds4.Disconnect();
-                                } catch { }
-                                v.out_ds4 = null;
-                            }
-
-                            foreach (Button b in form.con)
-                                if (b.Tag == v || b.Tag == temp) {
-                                    Joycon tt = (b.Tag == v) ? v : (b.Tag == temp) ? temp : v;
-                                    b.BackgroundImage = ControllerIconHelper.GetIcon(tt.isLeft ? "jc_left" : "jc_right");
-                                }
-
-                            temp = null;    // repeat
-                        }
-                    }
-                }
-
                 _manuallyDisconnectedPaths.RemoveWhere(path => !enumeratedPaths.Contains(path));
                 HIDapi.hid_free_enumeration(top_ptr);
 
                 bool on = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None).AppSettings.Settings["HomeLEDOn"].Value.ToLower() == "true";
-                foreach (Joycon jc in j) { // Connect device straight away
+                foreach (Joycon jc in j.ToList()) { // Attach HID before publishing the virtual controller.
                     if (jc.state == Joycon.state_.NOT_ATTACHED) {
-                        if (jc.out_xbox != null)
-                            jc.out_xbox.Connect();
-                        if (jc.out_ds4 != null)
-                            jc.out_ds4.Connect();
-
                         try {
-                            jc.Attach();
+                            int attachResult = jc.Attach();
+                            if (attachResult != 0 || jc.state < Joycon.state_.ATTACHED)
+                                throw new InvalidOperationException("The HID controller did not attach successfully.");
+
+                            if (jc.out_xbox != null)
+                                jc.out_xbox.Connect();
+                            if (jc.out_ds4 != null)
+                                jc.out_ds4.Connect();
+
+                            jc.SetHomeLight(on);
+                            jc.Begin();
+                            if (form.allowCalibration)
+                                jc.getActiveData();
                         } catch (Exception e) {
+                            try { jc.out_xbox?.Disconnect(); } catch { }
+                            try { jc.out_ds4?.Disconnect(); } catch { }
+                            if (jc.other != null) {
+                                jc.other.other = null;
+                                jc.other = null;
+                            }
                             jc.state = Joycon.state_.DROPPED;
+                            try { jc.Detach(true); } catch { }
+                            try { HidHideService.UnhideDevice(jc.path); } catch { }
+                            j.Remove(jc);
+
+                            foreach (Button slot in form.con) {
+                                if (ReferenceEquals(slot.Tag, jc)) {
+                                    slot.Invoke(new MethodInvoker(delegate {
+                                        slot.Tag = null;
+                                        slot.BackColor = System.Drawing.Color.FromArgb(30, 32, 38);
+                                        slot.Enabled = false;
+                                        slot.Text = "";
+                                        slot.BackgroundImage = ControllerIconHelper.GetIcon("empty");
+                                        form.SetDisconnectButtonVisible(slot, false);
+                                    }));
+                                    break;
+                                }
+                            }
+                            form.AppendTextBox("No se pudo iniciar el mando; se liberaron el HID y la salida virtual. " + e.Message + "\r\n");
                             continue;
                         }
+                    }
+                }
 
-                        jc.SetHomeLight(on);
+                if (foundNew) { // Pair only controllers that survived HID attach.
+                    bool autoJoin = !string.Equals(ConfigurationManager.AppSettings["AutoJoinJoycons"], "false", StringComparison.OrdinalIgnoreCase);
+                    bool doNotRejoin = string.Equals(ConfigurationManager.AppSettings["DoNotRejoinJoycons"], "true", StringComparison.OrdinalIgnoreCase);
+                    if (autoJoin && !doNotRejoin) {
+                        var freeLefts = j.Where(v => !v.isPro && v.isLeft && v.other == null && v.state >= Joycon.state_.ATTACHED).ToList();
+                        var freeRights = j.Where(v => !v.isPro && !v.isLeft && v.other == null && v.state >= Joycon.state_.ATTACHED).ToList();
+                        int pairs = Math.Min(freeLefts.Count, freeRights.Count);
+                        for (int p = 0; p < pairs; p++) {
+                            Joycon primary = freeLefts[p];
+                            Joycon secondary = freeRights[p];
 
-                        jc.Begin();
-                        if (form.allowCalibration) {
-                            jc.getActiveData();
+                            primary.other = secondary;
+                            secondary.other = primary;
+
+                            // Preserve Player 1 slot: keep primary's virtual pad and remove the secondary one.
+                            if (secondary.out_xbox != null) {
+                                try { secondary.out_xbox.Disconnect(); } catch { }
+                                secondary.out_xbox = null;
+                            }
+                            if (secondary.out_ds4 != null) {
+                                try { secondary.out_ds4.Disconnect(); } catch { }
+                                secondary.out_ds4 = null;
+                            }
+
+                            foreach (Button b in form.con) {
+                                if (b.Tag == primary || b.Tag == secondary) {
+                                    Joycon paired = (b.Tag == primary) ? primary : secondary;
+                                    var icon = ControllerIconHelper.GetIcon(paired.isLeft ? "jc_left" : "jc_right");
+                                    if (b.InvokeRequired) {
+                                        b.Invoke(new MethodInvoker(() => b.BackgroundImage = icon));
+                                    } else {
+                                        b.BackgroundImage = icon;
+                                    }
+                                }
+                            }
+
+                            form.AppendTextBox("Joy-Con (L + R) unidos automáticamente como mando completo.\r\n");
                         }
                     }
                 }
@@ -607,8 +637,13 @@ namespace PADPlus {
             mgr.OnApplicationQuit();
         }
 
+        public static bool StartMinimizedArg = false;
+
         private static string appGuid = "1bf709e9-c133-41df-933a-c9ff3f664c7b"; // randomly-generated
         static void Main(string[] args) {
+            StartMinimizedArg = args != null && args.Any(a =>
+                string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "-m", StringComparison.OrdinalIgnoreCase));
             AppDomain.CurrentDomain.UnhandledException += (s, e) => {
                 try {
                     File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "crash.log"), e.ExceptionObject?.ToString() ?? "Unknown error");
