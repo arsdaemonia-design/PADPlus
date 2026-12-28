@@ -505,7 +505,7 @@ namespace PADPlus {
             this.version_lbl.Name = "version_lbl";
             this.version_lbl.Size = new System.Drawing.Size(37, 13);
             this.version_lbl.TabIndex = 13;
-            this.version_lbl.Text = "v1.0.0";
+            this.version_lbl.Text = "v1.1.0";
             // 
             // rightPanel
             // 

@@ -6,7 +6,7 @@
     .\build_release.ps1 -Version "1.1.0" -IncludeStandalone
 #>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.1.0",
     [switch]$IncludeStandalone
 )
 

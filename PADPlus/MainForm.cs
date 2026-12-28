@@ -905,11 +905,35 @@ namespace PADPlus {
             lblStatusBT.Text = "● BT: Listo";
             lblStatusBT.ForeColor = Color.FromArgb(70, 160, 240);
 
-            AppendTextBox("=== PAD+ v1.0 — Switch Controller Bridge (@Skasorpg) ===\r\n");
+            AppendTextBox("=== PAD+ v1.1.0 — Switch Controller Bridge (@Skasorpg) ===\r\n");
             AppendTextBox($"ViGEmBus: {(Program.emClient != null ? "Activo (Emulación Xbox 360 OK)" : "No detectado — Haz clic en '● ViGEm: Instalar' arriba")}\r\n");
             AppendTextBox($"HidHide: {(HidHideService.IsInstalled ? "Instalado (Anti-Doble Input OK)" : "No instalado (Opcional — clic en '● HidHide: Instalar')")}\r\n");
             CheckConflictingApps();
             AppendTextBox("Listo para conectar mandos Switch (USB / Bluetooth).\r\n");
+
+            string currentVerText = $"v{UpdateCheckService.GetCurrentVersion()}";
+            version_lbl.Text = currentVerText;
+            version_lbl.Cursor = Cursors.Hand;
+            btnTip.SetToolTip(version_lbl, "Clic para ver Releases oficiales de PAD+ en GitHub");
+            string latestReleaseUrl = UpdateCheckService.ReleasesPageUrl;
+            version_lbl.Click += (_, _) => UpdateCheckService.OpenReleasePage(latestReleaseUrl);
+
+            _ = Task.Run(async () => {
+                var update = await UpdateCheckService.CheckForUpdateAsync();
+                if (update != null && !IsDisposed) {
+                    latestReleaseUrl = update.ReleaseUrl;
+                    try {
+                        BeginInvoke(new Action(() => {
+                            if (IsDisposed || version_lbl == null || version_lbl.IsDisposed) return;
+                            version_lbl.Text = $"⬆ {update.LatestTag}";
+                            version_lbl.ForeColor = Color.FromArgb(0, 229, 255);
+                            version_lbl.Font = new Font("Segoe UI", 8F, FontStyle.Bold);
+                            btnTip.SetToolTip(version_lbl, $"Nueva versión disponible: {update.LatestTag} (actual: {currentVerText}). Clic para descargar en GitHub.");
+                        }));
+                    } catch { }
+                    AppendTextBox($"[Actualización] Nueva versión disponible: {update.LatestTag}. Haz clic en '⬆ {update.LatestTag}' abajo para descargar.\r\n");
+                }
+            });
 
             if (Program.StartMinimizedArg || Config.IntValue("StartInTray") == 1) {
                 HideToTray();
