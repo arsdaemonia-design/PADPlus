@@ -76,7 +76,15 @@ dotnet build PADPlus.sln -c Release
 - [rajkosto](https://github.com/rajkosto): protocolo UDP de movimiento.
 - [JoyconLib](https://github.com/Looking-Glass/JoyconLib), de Looking-Glass, y [JoyCon-Driver](https://github.com/mfosse/JoyCon-Driver), de mfosse.
 
-Licencia [MIT](LICENSE). PAD+ no tiene relación con Nintendo, Microsoft ni Sony.
+## Apoya a Skaso
+
+Si te gusta lo que hago, puedes invitarme un café. Es un apoyo voluntario a mi trabajo como creador: todo seguirá siendo gratis y no se paga por juegos, ports ni mods.
+
+**[Invítame un café en Ko-fi](https://ko-fi.com/I8J82DBPFP)**
+
+## Licencia
+
+[MIT](LICENSE). PAD+ no tiene relación con Nintendo, Microsoft ni Sony.
 
 ---
 
@@ -105,3 +113,5 @@ Use almost any controller on Windows: Switch and Switch 2, PlayStation, GameCube
 **Controllers:** Joy-Con, Pro Controller, SNES, Nintendo 64 and SEGA Genesis for Switch; Joy-Con, Pro Controller and GameCube for Switch 2; and over DirectInput, PlayStation (DualShock 4), GameCube-style Fight Pads and Battle Pads, adapters and generic USB controllers, which show up as Xbox 360.
 
 [Report a problem](https://github.com/arsdaemonia-design/PADPlus/issues) · [MIT license](LICENSE) · Based on [BetterJoy](https://github.com/Davidobot/BetterJoy) by Davidobot
+
+**Support Skaso:** If you like what I do, you can buy me a coffee. It is a voluntary way to support my work as a creator: everything stays free, and you are not paying for games, ports or mods. [Ko-fi](https://ko-fi.com/I8J82DBPFP)
