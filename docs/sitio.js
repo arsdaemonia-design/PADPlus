@@ -69,6 +69,8 @@ $$(".s").forEach((s) => {
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(lienzo.getScreenCTM().inverse());
     let x = (p.x - s.dataset.x) / 110, y = (s.dataset.y - p.y) / 110; const r = Math.max(1, Math.hypot(x, y));
     palancas[i] = [x / r, y / r];
+    const f = centra(palancas[i], +barra.value);
+    ultimo = ""; $("#lee").textContent = `Stick ${i ? "R" : "L"}  →  ${signo(f[0])}, ${signo(f[1])}`;
   };
   s.addEventListener("pointerdown", (e) => { e.preventDefault(); toca(); s.setPointerCapture(e.pointerId); s.classList.add("on"); mueve(e); });
   s.addEventListener("pointermove", (e) => { if (s.classList.contains("on")) mueve(e); });
