@@ -2,6 +2,8 @@
 
 # PAD+
 
+[![Descargas](https://img.shields.io/github/downloads/arsdaemonia-design/PADPlus/total?label=descargas&color=d847ee&labelColor=0b0f17)](https://github.com/arsdaemonia-design/PADPlus/releases)
+
 **[Ver el sitio y probarlo](https://arsdaemonia-design.github.io/PADPlus/)** · **[Descargar](https://github.com/arsdaemonia-design/PADPlus/releases/latest)** · [English](#english)
 
 Usa casi cualquier mando en Windows: de Switch y Switch 2, de PlayStation, estilo GameCube y USB genéricos (DirectInput). PAD+ los convierte en uno de Xbox 360 que los juegos entienden y te deja mapear cada botón. Los de Switch también pueden salir como DualShock 4. Para Windows 10 y 11 de 64 bits.
