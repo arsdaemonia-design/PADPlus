@@ -34,7 +34,7 @@ function pinta(ms) {
     if (i === 0 && (fuera[0] || fuera[1])) quietos = false;
     const pon = (s, [x, y]) => { const e = $(`[data-${s}="${i}"]`); e.setAttribute("cx", cx + x * 70); e.setAttribute("cy", 82 - y * 70); };
     pon("c", crudo); pon("u", fuera);
-    $(`[data-n="${i}"]`).textContent = `Out: ${signo(fuera[0])}, ${signo(fuera[1])}`;
+    $(`[data-n="${i}"]`).textContent = `${signo(fuera[0])}, ${signo(fuera[1])}`;
     $$(`[data-s="${i}"]`).forEach((s) => s.setAttribute("transform", `translate(${p[0] * 34} ${-p[1] * 34})`));
   });
   $$(".zm").forEach((z) => z.setAttribute("r", Math.min(.5, dz / RANGO) * 70));
